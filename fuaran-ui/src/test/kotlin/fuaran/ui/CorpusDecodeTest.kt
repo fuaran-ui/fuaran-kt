@@ -754,6 +754,9 @@ fun main() {
             "markdown-body" to "no markup emission and no HTML-parsing text path - text renders as content",
             "text-source" to "no markup emission and no HTML-parsing text path - text renders as content",
             "extra-attributes" to "the ExtraAttributes seam does not exist on a decoded tree here",
+            "theme-css" to "no CSS stylesheet or <style> emission - theme tokens map to native palette objects",
+            "css-value" to "no CSS declaration emission - layout properties map to typed native modifiers",
+            "paint-value" to "no CSS paint-grammar emission - colours resolve into typed native colour values",
         )
 
     val sanitizationManifest = File(File(corpus, "sanitization"), "manifest.json")
