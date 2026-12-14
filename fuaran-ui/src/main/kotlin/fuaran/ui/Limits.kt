@@ -166,6 +166,8 @@ object WireLimits {
 private class WalkState {
     var nodeDepth: Int = 0
     var nodes: Int = 0
+    var bindingDepth: Int = 0
+    var shapeDepth: Int = 0
 }
 
 /**
@@ -207,6 +209,40 @@ internal object NodeWalk {
         state.get().nodeDepth--
     }
 
+    fun enterBinding(path: String) {
+        val s = state.get()
+        if (s.bindingDepth >= WireLimits.MAX_NODE_DEPTH) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.LIMIT_EXCEEDED,
+                path,
+                "binding nesting deeper than the wire limit MAX_NODE_DEPTH = ${WireLimits.MAX_NODE_DEPTH}; " +
+                    "expected bindings nesting no more than ${WireLimits.MAX_NODE_DEPTH} levels deep",
+            )
+        }
+        s.bindingDepth++
+    }
+
+    fun exitBinding() {
+        state.get().bindingDepth--
+    }
+
+    fun enterShape(path: String) {
+        val s = state.get()
+        if (s.shapeDepth >= WireLimits.MAX_NODE_DEPTH) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.LIMIT_EXCEEDED,
+                path,
+                "shape group nesting deeper than the wire limit MAX_NODE_DEPTH = ${WireLimits.MAX_NODE_DEPTH}; " +
+                    "expected shapes nesting no more than ${WireLimits.MAX_NODE_DEPTH} levels deep",
+            )
+        }
+        s.shapeDepth++
+    }
+
+    fun exitShape() {
+        state.get().shapeDepth--
+    }
+
     /**
      * Starts a fresh document. The `finally`-paired [exitNode] already leaves the depth
      * balanced across a thrown decode, so this is belt-and-braces for depth — but the
@@ -217,5 +253,7 @@ internal object NodeWalk {
         val s = state.get()
         s.nodeDepth = 0
         s.nodes = 0
+        s.bindingDepth = 0
+        s.shapeDepth = 0
     }
 }

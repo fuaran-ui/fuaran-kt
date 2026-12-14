@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed (Phase 2574)
+
+- Moved `corpus-pin.json` to `464683ca5bb6eb080152f365692921ee9cd8dec3` and regenerated all IDL-derived Kotlin types (`Model.generated.kt`, `Enums.generated.kt`, `NodeCategory.generated.kt`, `UnionTags.generated.kt`).
+- Added `NodeKind.Text`, `NodeKind.Divider`, `Appearance`, `SurfaceRole`, `SelectOptionGroup` (`Select.groups`), `Embed.srcDoc` (with nullable `Embed.src`), `Box.themeScope`, `Box.keyBindings`, `ScrollArea.followEnd`, `FormFieldKind.Slider`, `FormFieldKind.Curve`, `Action.Choose`, `Action.Require`, `Chart.scale`/`withheldField`/`interval`/`sizeField`/`sortBy`/`pathField`, `ChartAnnotation.ReferenceLineX`, `Markdown.citations`, `StaticRows.citations`, `Fact.reference`, `DataGrid.editOpKey`, `Drawing.handles`/`manipulation` (with required `Drawing.style`), `Affordance`, `TextFormat.Password`, and `ValueFormat` `locale`/`decimals`.
+- Applied §16 lenient lowering for retired `BoxRole` cases (`Card`, `Dashboard`, `Separator`) and retired per-spec visual fields (`Badge.variant`, `Button.variant`, `Heading.variant`, `Callout.tone`, `Fact.emphasis`/`tone`, `Icon.tone`, `LabelValueRow.emphasis`, `Metric.tone`/`weight`/`emphasis`, `Progress.tone`, `Toast.tone`) into `Node.style`.
+- Updated the Compose renderer (`FuaranRenderer.kt`, `Theme.kt`, `Binding.kt`) to render `Text`, `Divider`, landmark `BoxRole`s, `Select.groups` as non-selectable section headers with options in `source` order and ungrouped remainder last, `SliderField`/`CurveField`, and semantic styling from `Node.style`.
+- Fixed `.github/workflows/kotlin-ci.yml` (`kotlin-native` job) to check out the sibling `Fuaran-Core/fuaran-program-rs` repository required by `fuaran-rs`.
+
 ### Changed (Phase 2286)
 
 - The JSON reader refuses two number tokens it read, both as `INVALID_JSON`: an overflowing exponent

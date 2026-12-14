@@ -180,10 +180,6 @@ val MODEL_DOCS: Map<String, String> =
             """
             0.2.0 rename law — scalar displayed value ⇒ `value` (see [Metric.value]).
             """.trimIndent(),
-        "LabelValueRow.emphasis" to
-            """
-            The behavioural bool (not the [Emphasis] style DU); 0.2.2 — omitted when `false`.
-            """.trimIndent(),
         "Fact" to
             """
             The labeled TEXT fact — [Metric]'s complementary kind (0.2.x). `value` is a

@@ -919,13 +919,14 @@ fun main() {
         val fixture = File(corpus, "nodes/metric-inverted-polarity.json")
         if (fixture.isFile) {
             runner.check("trendPolarity/metric-inverted-polarity") {
-                val k = decodeNode(fixture.readText()).kind as? Metric ?: error("not a Metric")
+                val n = decodeNode(fixture.readText())
+                val k = n.kind as? Metric ?: error("not a Metric")
                 if (k.trendPolarity != TrendPolarity.LowerIsBetter) error("polarity: ${k.trendPolarity}")
                 if (k.trend == null) error("the fixture's trend slot decoded to nothing")
                 // The pair one `tone` slot could never express, and the whole argument for the
                 // field: the tile says the reading stands badly, the polarity says the quantity is
                 // improving. Nothing derives either from the other.
-                if (k.tone != ToneVariant.Warning) error("tone was rewritten by the polarity: ${k.tone}")
+                if (n.style?.tone != ToneVariant.Warning) error("tone was rewritten by the polarity: ${n.style?.tone}")
             }
         }
         val base =
@@ -1741,7 +1742,7 @@ fun main() {
             error("grid members not carried: $g")
         }
         val drawing =
-            "{\"id\":\"d\",\"kind\":{\"\$type\":\"Drawing\",\"viewBox\":{\"minX\":0,\"minY\":0,\"width\":1,\"height\":1}," +
+            "{\"id\":\"d\",\"kind\":{\"\$type\":\"Drawing\",\"style\":{},\"viewBox\":{\"minX\":0,\"minY\":0,\"width\":1,\"height\":1}," +
                 "\"shapes\":[{\"\$type\":\"Label\",\"x\":0,\"y\":0,\"text\":\"t\",\"style\":{\"rotation\":45,\"tip\":\"hi\"}}]}}"
         val shape = (decodeNode(drawing).kind as Drawing).shapes[0] as LabelShape
         if (shape.style.rotation != 45.0 || shape.style.tip != LiteralText("hi")) error("draw style members not carried: $shape")
@@ -1764,6 +1765,43 @@ fun main() {
         for ((doc, want) in wrong) {
             val got = refusal(doc)
             if (got != want) error("expected $want, got $got")
+        }
+    }
+    runner.check("phase-2574/select-groups-text-divider-lenient-lowerings") {
+        val groupedSelect = decodeNode(corpusText("nodes/select-option-groups.json")).kind as Select
+        if (groupedSelect.groups.size != 2 || groupedSelect.groups[0].label != "Trend") {
+            error("unexpected Select.groups: ${groupedSelect.groups}")
+        }
+        val textNode =
+            decodeNode("{\"id\":\"t\",\"kind\":{\"\$type\":\"Text\",\"text\":\"hello *literal*\"}}").kind as fuaran.ui.Text
+        if (textNode.text != LiteralText("hello *literal*")) error("unexpected Text node: $textNode")
+        val divider =
+            decodeNode(
+                "{\"id\":\"sep\",\"kind\":{\"${'$'}type\":\"Box\",\"children\":[],\"layout\":{\"${'$'}type\":\"Flex\",\"direction\":\"Vertical\"},\"role\":\"Separator\",\"heading\":\"OR\"}}",
+            ).kind as Divider
+        if (divider.label != LiteralText("OR") || divider.orientation != Orientation.Vertical) {
+            error("unexpected lowered Divider: $divider")
+        }
+        val card =
+            decodeNode("{\"id\":\"c\",\"kind\":{\"${'$'}type\":\"Box\",\"children\":[],\"layout\":{\"${'$'}type\":\"Auto\"},\"role\":\"Card\"}}")
+        val cardBox = card.kind as Box
+        if (cardBox.role != BoxRole.Section ||
+            card.style?.surface != SurfaceRole.Region ||
+            card.style?.appearance != Appearance.Outline
+        ) {
+            error("unexpected Card lowering: role=${cardBox.role} style=${card.style}")
+        }
+        val primaryBtn =
+            decodeNode(
+                "{\"id\":\"b\",\"kind\":{\"${'$'}type\":\"Button\",\"label\":\"Save\",\"onClick\":{\"${'$'}type\":\"Chain\",\"ops\":[]},\"variant\":\"Primary\"}}",
+            )
+        if (primaryBtn.style?.tone != ToneVariant.Brand || primaryBtn.style?.appearance != Appearance.Solid) {
+            error("unexpected Button variant lift: ${primaryBtn.style}")
+        }
+        val srcDocEmbed =
+            decodeNode("{\"id\":\"e\",\"kind\":{\"${'$'}type\":\"Embed\",\"srcDoc\":\"<p>hi</p>\",\"title\":\"Frame\"}}").kind as Embed
+        if (srcDocEmbed.src != null || srcDocEmbed.srcDoc != "<p>hi</p>") {
+            error("unexpected Embed.srcDoc: $srcDocEmbed")
         }
     }
     runner.check("locator/one-corpus-locator") {

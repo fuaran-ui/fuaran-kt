@@ -279,6 +279,12 @@ jobs:
           repository: Fuaran-Core/fuaran-core-rs
           path: fuaran-core-rs
 
+      - name: Checkout fuaran-program-rs (Program's generic core fuaran-rs depends on)
+        uses: actions/checkout@v4
+        with:
+          repository: Fuaran-Core/fuaran-program-rs
+          path: fuaran-program-rs
+
       - name: Read the pinned corpus revision
         id: pin
         run: |

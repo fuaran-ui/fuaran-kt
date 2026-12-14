@@ -13,10 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import fuaran.ui.BadgeVariant
 import fuaran.ui.Emphasis
-import fuaran.ui.HeadingVariant
 import fuaran.ui.SemanticStyle
 import fuaran.ui.StyleWeight
 import fuaran.ui.ToneVariant
@@ -24,15 +21,15 @@ import fuaran.ui.ToneVariant
 /**
  * The Material tone bridge (Phase 545) — the Kotlin twin of the Swift tone bridge.
  *
- * The wire's class-name / tone vocabulary (the Phase 12-H styling contract: [ToneVariant],
- * [Emphasis], [StyleWeight], [HeadingVariant]) is mapped onto a **Material 3 theme layer** so
+ * The wire's semantic style vocabulary (the Phase 12-H styling contract: [ToneVariant],
+ * [Emphasis], [StyleWeight], [SemanticStyle]) is mapped onto a **Material 3 theme layer** so
  * server-emitted styling *intent* renders with native Android styling and adapts to the platform
  * light/dark scheme with no per-node colour handling.
  *
  * The design is deliberately Material-idiomatic: [FuaranTheme] installs a `MaterialTheme`
  * (light or dark [androidx.compose.material3.ColorScheme]) **and** a scheme-matched
- * [FuaranTonePalette] via [LocalFuaranTones]. Renderers read a tone through the [tone] /
- * [badge] composables; because the palette is provided per-scheme, the same tone token resolves
+ * [FuaranTonePalette] via [LocalFuaranTones]. Renderers read a tone through the [tone] composable;
+ * because the palette is provided per-scheme, the same tone token resolves
  * to different, scheme-correct colours in light vs dark — that is the acceptance-criterion "differs
  * visibly and correctly between light and dark".
  *
@@ -104,20 +101,6 @@ val LocalFuaranTones = staticCompositionLocalOf { LightTones }
 @Composable
 fun tone(tone: ToneVariant): ToneSwatch = LocalFuaranTones.current.swatch(tone)
 
-/** Map the [BadgeVariant] vocabulary onto the tone palette (Neutral → the default tone). */
-@Composable
-fun badge(variant: BadgeVariant): ToneSwatch =
-    tone(
-        when (variant) {
-            BadgeVariant.Neutral -> ToneVariant.Subdued
-            BadgeVariant.Brand -> ToneVariant.Brand
-            BadgeVariant.Success -> ToneVariant.Success
-            BadgeVariant.Warning -> ToneVariant.Warning
-            BadgeVariant.Critical -> ToneVariant.Critical
-            BadgeVariant.Info -> ToneVariant.Info
-        },
-    )
-
 // --------------------------------------------------------------------------- //
 // Spacing tokens (pure — scheme-independent)
 // --------------------------------------------------------------------------- //
@@ -161,8 +144,8 @@ fun emphasisScale(emphasis: Emphasis): Float =
         Emphasis.Loud -> 1.15f
     }
 
-/** The base heading point size (before [emphasisScale]) for a [HeadingVariant] × level. */
-fun headingSizeSp(variant: HeadingVariant, level: Int): Float {
+/** The base heading point size (before [emphasisScale]) for a style role x level. */
+fun headingSizeSp(styleRole: String?, level: Int): Float {
     val base =
         when (level.coerceIn(1, 6)) {
             1 -> 26f
@@ -172,11 +155,11 @@ fun headingSizeSp(variant: HeadingVariant, level: Int): Float {
             5 -> 15f
             else -> 13f
         }
-    return when (variant) {
-        HeadingVariant.Standard -> base
-        HeadingVariant.Lead -> base * 1.1f
-        HeadingVariant.Eyebrow -> 12f
-        HeadingVariant.Caption -> 11f
+    return when (styleRole) {
+        "Lede" -> base * 1.1f
+        "Eyebrow" -> 12f
+        "Caption" -> 11f
+        else -> base
     }
 }
 

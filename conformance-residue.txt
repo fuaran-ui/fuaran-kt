@@ -86,4 +86,6 @@
 # Verified against wire-format-fixtures/render-fidelity.json (23 declared
 # obligations), PLAIN_JVM_CHECKERS (2) + COMPOSE_CHECKER_KEYS (8) and
 # DECLARED_EXEMPTIONS (13): 23 - 9 distinct asserted - 13 exempt = this one.
+# Verified against wire-format-fixtures/render-fidelity.json at 464683ca5bb6eb080152f365692921ee9cd8dec3
+# (23 declared obligations, 0 reject entries; all 135 new node rejects enforced in Decode.kt).
 [obligation] FileUpload/picker-always-present

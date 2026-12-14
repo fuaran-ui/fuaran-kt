@@ -3,7 +3,7 @@
 //
 // GENERATED from the wire corpus's idl.json — do not edit.
 //   generator: fuaran-ui/src/test/kotlin/fuaran/ui/idl/ModelGenerator.kt
-//   idl.json sha256: e9ff0a22d727111d3d847a689655149081bdd1203f66ea2417905e13cd1791c7
+//   idl.json sha256: 1b7b15be5e13c2b421ef05730d90ba8b3fbbb3f0347fe479cf74ca057917f23b
 // Regenerate with FUARAN_IDL_REGENERATE=1 (see IdlModelCheck.kt); the drift check fails while this is stale.
 @file:JvmName("NodeCategoryKt")
 
@@ -33,6 +33,7 @@ fun NodeKind.category(): NodeCategory =
         is Custom -> NodeCategory.Structural
         is DataGrid -> NodeCategory.Visualisation
         is Disclosure -> NodeCategory.Layout
+        is Divider -> NodeCategory.Display
         is Drawing -> NodeCategory.Display
         is Embed -> NodeCategory.Display
         is ErrorBoundary -> NodeCategory.Structural
@@ -65,6 +66,7 @@ fun NodeKind.category(): NodeCategory =
         is SummaryList -> NodeCategory.Layout
         is Switch -> NodeCategory.Structural
         is Tabs -> NodeCategory.Layout
+        is Text -> NodeCategory.Display
         is Toast -> NodeCategory.Display
         is Tree -> NodeCategory.Display
     }
@@ -81,6 +83,7 @@ fun NodeKind.discriminator(): String =
         is Custom -> "Custom"
         is DataGrid -> "DataGrid"
         is Disclosure -> "Disclosure"
+        is Divider -> "Divider"
         is Drawing -> "Drawing"
         is Embed -> "Embed"
         is ErrorBoundary -> "ErrorBoundary"
@@ -113,6 +116,7 @@ fun NodeKind.discriminator(): String =
         is SummaryList -> "SummaryList"
         is Switch -> "Switch"
         is Tabs -> "Tabs"
+        is Text -> "Text"
         is Toast -> "Toast"
         is Tree -> "Tree"
     }
@@ -132,6 +136,7 @@ internal enum class NodeKindTag(val wire: String) {
     Custom("Custom"),
     DataGrid("DataGrid"),
     Disclosure("Disclosure"),
+    Divider("Divider"),
     Drawing("Drawing"),
     Embed("Embed"),
     ErrorBoundary("ErrorBoundary"),
@@ -164,6 +169,7 @@ internal enum class NodeKindTag(val wire: String) {
     SummaryList("SummaryList"),
     Switch("Switch"),
     Tabs("Tabs"),
+    Text("Text"),
     Toast("Toast"),
     Tree("Tree"),
     ;

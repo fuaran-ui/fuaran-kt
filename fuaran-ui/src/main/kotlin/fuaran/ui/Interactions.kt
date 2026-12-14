@@ -135,6 +135,8 @@ object ActionDispatch {
             is WriteToClipboardAction,
             is ReadFileBodyAction,
             is InvokeAction,
+            is ChooseAction,
+            is RequireAction,
             -> host.add(action)
         }
     }

@@ -3,15 +3,15 @@
 //
 // GENERATED from the wire corpus's idl.json — do not edit.
 //   generator: fuaran-ui/src/test/kotlin/fuaran/ui/idl/ModelGenerator.kt
-//   idl.json sha256: e9ff0a22d727111d3d847a689655149081bdd1203f66ea2417905e13cd1791c7
+//   idl.json sha256: 1b7b15be5e13c2b421ef05730d90ba8b3fbbb3f0347fe479cf74ca057917f23b
 // Regenerate with FUARAN_IDL_REGENERATE=1 (see IdlModelCheck.kt); the drift check fails while this is stale.
 package fuaran.ui
 
-enum class BadgeVariant { Neutral, Brand, Success, Warning, Critical, Info }
+enum class Appearance { Auto, Plain, Subtle, Outline, Solid }
 
-enum class BoxRole { Group, Card, Dashboard, Separator }
+enum class BoxKey { ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Enter, Escape, Home, End }
 
-enum class ButtonVariant { Primary, Secondary, Tertiary, Destructive }
+enum class BoxRole { Group, Section, Main, Navigation, Aside, Header, Footer }
 
 /**
  * Phase 1116 — the recording device a `FileUpload` asks the platform for (3.6.18). There is
@@ -38,6 +38,12 @@ enum class CompareOp(override val wire: String) : WireEnum {
     Lte("lte"),
     Gt("gt"),
     Gte("gte"),
+}
+
+enum class CurveMethod(override val wire: String) : WireEnum {
+    Linear("linear"),
+    Step("step"),
+    MonotoneCubic("monotoneCubic"),
 }
 
 enum class DateStyle { Short, Medium, Long, Full }
@@ -79,8 +85,6 @@ enum class Emphasis { Quiet, Normal, Loud }
 enum class FileReadEncoding { Text, Base64, DataUrl }
 
 enum class HashStrictness { StrictReplay, AdvisoryWarning, Enforced }
-
-enum class HeadingVariant { Standard, Eyebrow, Caption, Lead }
 
 enum class HostEffect { Pure, ReadsHost, WritesHost }
 
@@ -147,6 +151,8 @@ enum class SortDirection(override val wire: String) : WireEnum { Asc("asc"), Des
 
 enum class StyleWeight { Compact, Standard, Spacious }
 
+enum class SurfaceRole { Auto, Canvas, Region, Sunken, Chrome, Overlay }
+
 /**
  * Phase 1472 — the node-level declared text direction (3.1). Lower-case on the wire, like
  * `LiveRegionKind` and `SortDirection`, because these are the HTML `dir` tokens themselves. Omitted
@@ -156,7 +162,12 @@ enum class StyleWeight { Compact, Standard, Spacious }
 enum class TextDirection { auto, ltr, rtl }
 
 /** `FieldRule.format` — the closed named-format set a text field's value is held to. */
-enum class TextFormat(override val wire: String) : WireEnum { Email("email"), Url("url"), Tel("tel") }
+enum class TextFormat(override val wire: String) : WireEnum {
+    Email("email"),
+    Url("url"),
+    Tel("tel"),
+    Password("password"),
+}
 
 /**
  * Phase 1533 — the resolution a `NowBinding` declares for the host-furnished instant. FOUR members

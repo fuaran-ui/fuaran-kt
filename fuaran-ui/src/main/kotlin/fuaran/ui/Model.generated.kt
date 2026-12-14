@@ -3,7 +3,7 @@
 //
 // GENERATED from the wire corpus's idl.json — do not edit.
 //   generator: fuaran-ui/src/test/kotlin/fuaran/ui/idl/ModelGenerator.kt
-//   idl.json sha256: e9ff0a22d727111d3d847a689655149081bdd1203f66ea2417905e13cd1791c7
+//   idl.json sha256: 1b7b15be5e13c2b421ef05730d90ba8b3fbbb3f0347fe479cf74ca057917f23b
 // Regenerate with FUARAN_IDL_REGENERATE=1 (see IdlModelCheck.kt); the drift check fails while this is stale.
 package fuaran.ui
 
@@ -67,12 +67,12 @@ data class Node(
  */
 sealed interface NodeKind
 
-data class Badge(val label: TextSource, val variant: BadgeVariant = BadgeVariant.Neutral) : NodeKind
+data class Badge(val label: TextSource) : NodeKind
 
 data class Box(
     val children: List<Node>,
     val layout: BoxLayout,
-    val role: BoxRole,
+    val role: BoxRole = BoxRole.Group,
     val heading: TextSource? = null,
     /**
      * Phase 1473 — the print-break controls. Both omit at `false`, and both are declarations about
@@ -80,21 +80,22 @@ data class Box(
      */
     val breakBefore: Boolean = false,
     val keepTogether: Boolean = false,
+    val themeScope: Map<String, String>? = null,
+    val keyBindings: List<KeyBinding> = emptyList(),
 ) : NodeKind
 
 data class Button(
     val label: TextSource,
     val onClick: Action,
-    val variant: ButtonVariant = ButtonVariant.Secondary,
     val disabled: Binding? = null,
     val icon: String? = null,
+    val affordance: Affordance? = null,
 ) : NodeKind
 
 data class Callout(
     val body: TextSource,
     /** 0.2.0 — omitted on the wire when `false`. */
     val dismissable: Boolean = false,
-    val tone: ToneVariant = ToneVariant.Default,
     val heading: TextSource? = null,
     val icon: String? = null,
 ) : NodeKind
@@ -123,6 +124,12 @@ data class Chart(
     val dataLabels: ChartDataLabels? = null,
     /** Phase 2331 — the declared x-axis scale (category or temporal); omitted when the chart declares none. */
     val xScale: ChartXScale? = null,
+    val scale: ChartScale? = null,
+    val withheldField: String? = null,
+    val interval: ChartInterval? = null,
+    val sizeField: String? = null,
+    val sortBy: ChartSort? = null,
+    val pathField: String? = null,
 ) : NodeKind
 
 data class CodeBlock(
@@ -189,6 +196,7 @@ data class DataGrid(
     val windowStateKey: String? = null,
     /** Phase 2331 (WIRE_FORMAT Phase 1892) — the declared size of the whole result set, an int slot. */
     val rowTotal: Binding? = null,
+    val editOpKey: String? = null,
 ) : NodeKind
 
 data class Disclosure(
@@ -198,12 +206,16 @@ data class Disclosure(
     val defaultOpen: Boolean,
 ) : NodeKind
 
+data class Divider(val label: TextSource? = null, val orientation: Orientation = Orientation.Horizontal) : NodeKind
+
 data class Drawing(
     val shapes: List<Shape>,
     val style: DrawStyle,
     val viewBox: ViewBox,
     val title: TextSource? = null,
     val description: TextSource? = null,
+    val handles: List<DrawingHandle> = emptyList(),
+    val manipulation: DrawingManipulation? = null,
 ) : NodeKind
 
 /**
@@ -229,11 +241,12 @@ data class Drawing(
  * parallel enum with identical cases would create two closed sets that must be kept in step.
  */
 data class Embed(
-    val src: Binding,
+    val src: Binding? = null,
     val title: TextSource,
     val aspectRatio: ImageAspect = ImageAspect.Natural,
     /** Omitted on the wire at the EMPTY list, and empty means TOTAL DENIAL — see [EmbedPermission]. */
     val permissions: List<EmbedPermission> = emptyList(),
+    val srcDoc: String? = null,
 ) : NodeKind
 
 data class ErrorBoundary(val child: Node, val fallback: Node) : NodeKind
@@ -246,10 +259,9 @@ data class ErrorBoundary(val child: Node, val fallback: Node) : NodeKind
 data class Fact(
     val label: TextSource,
     val value: TextSource,
-    val emphasis: Boolean = false,
-    val tone: ToneVariant = ToneVariant.Default,
     val help: TextSource? = null,
     val icon: String? = null,
+    val reference: String? = null,
 ) : NodeKind
 
 data class FileUpload(
@@ -320,11 +332,7 @@ data class FragmentDecl(
 
 data class FragmentRef(val name: String, val args: Map<String, FragmentArg>? = null) : NodeKind
 
-data class Heading(
-    val level: Int,
-    val text: TextSource,
-    val variant: HeadingVariant = HeadingVariant.Standard,
-) : NodeKind
+data class Heading(val level: Int, val text: TextSource) : NodeKind
 
 /** A named glyph from the host's icon set. `icon` is the name; the host owns the mapping. */
 data class Icon(
@@ -332,7 +340,6 @@ data class Icon(
     /** Absent ⇒ decorative: the a11y layer hides it. Present ⇒ a labelled `img` role. */
     val label: String? = null,
     val size: IconSize = IconSize.Medium,
-    val tone: ToneVariant = ToneVariant.Default,
 ) : NodeKind
 
 /**
@@ -368,8 +375,6 @@ data class LabelValueRow(
     /** 0.2.0 rename law — scalar displayed value ⇒ `value` (see [Metric.value]). */
     val value: Binding,
     val format: ValueFormat = NoValueFormat,
-    /** The behavioural bool (not the [Emphasis] style DU); 0.2.2 — omitted when `false`. */
-    val emphasis: Boolean = false,
     val help: TextSource? = null,
 ) : NodeKind
 
@@ -391,7 +396,7 @@ data class MapNode(
     val zoom: Int,
 ) : NodeKind
 
-data class Markdown(val text: TextSource) : NodeKind
+data class Markdown(val citations: List<MarkdownCitation> = emptyList(), val text: TextSource) : NodeKind
 
 data class Math(val display: MathDisplay, val source: String) : NodeKind
 
@@ -446,9 +451,6 @@ data class Metric(
     val value: Binding,
     /** 0.2.x — the stylistic fields are omitted on the wire at their defaults. */
     val format: ValueFormat = NoValueFormat,
-    val emphasis: Emphasis = Emphasis.Normal,
-    val tone: ToneVariant = ToneVariant.Default,
-    val weight: StyleWeight = StyleWeight.Standard,
     val icon: String? = null,
     val subtext: TextSource? = null,
     val trend: Binding? = null,
@@ -462,6 +464,7 @@ data class Metric(
      * declaration pointless.
      */
     val trendPolarity: TrendPolarity = TrendPolarity.HigherIsBetter,
+    val comparisons: List<MetricComparison> = emptyList(),
 ) : NodeKind
 
 data class Modal(
@@ -502,7 +505,6 @@ data class Progress(
     val fraction: Binding,
     /** 0.2.0 — omitted on the wire when `false`. */
     val indeterminate: Boolean = false,
-    val tone: ToneVariant = ToneVariant.Default,
     val label: TextSource? = null,
     val caveat: TextSource? = null,
 ) : NodeKind
@@ -512,6 +514,7 @@ data class ScrollArea(
     val orientation: ScrollOrientation,
     val maxHeight: Int? = null,
     val maxWidth: Int? = null,
+    val followEnd: Boolean = false,
 ) : NodeKind
 
 data class Select(
@@ -522,6 +525,8 @@ data class Select(
     val values: Binding? = null,
     val placeholder: TextSource? = null,
     val disabled: Binding? = null,
+    val groups: List<SelectOptionGroup> = emptyList(),
+    val affordance: Affordance? = null,
 ) : NodeKind
 
 data class Skeleton(val rows: Int) : NodeKind
@@ -568,10 +573,11 @@ data class Tabs(
     val tabHeaders: List<TabHeader>? = null,
 ) : NodeKind
 
+data class Text(val text: TextSource) : NodeKind
+
 data class Toast(
     val message: TextSource,
     val open: Binding,
-    val tone: ToneVariant = ToneVariant.Default,
     /** 0.2.0 — omitted on the wire when `true` (the one inverted default). */
     val dismissable: Boolean = true,
 ) : NodeKind
@@ -624,6 +630,21 @@ data class Accessibility(
      */
     val speak: TextSource? = null,
 )
+
+data class Affordance(
+    val patterns: List<String> = emptyList(),
+    val readPatterns: List<String> = emptyList(),
+    val aliases: List<AffordanceAlias> = emptyList(),
+    val description: String? = null,
+    val clearable: Boolean = false,
+    val neverControllable: Boolean = false,
+)
+
+data class AffordanceAlias(val alias: String, val value: String)
+
+data class ChartInterval(val low: String, val high: String)
+
+data class ChartSort(val field: String, val direction: SortDirection)
 
 data class GridColumn(
     val label: String,
@@ -679,6 +700,37 @@ data class DrawStyle(
     val tip: TextSource? = null,
 )
 
+data class DrawingAxisBinding(
+    val initial: Double? = null,
+    val max: Double? = null,
+    val min: Double? = null,
+    val sensitivity: Double? = null,
+    val stateKey: String,
+    val step: Double? = null,
+)
+
+data class DrawingHandle(
+    val hitRadius: Double? = null,
+    val id: String,
+    val label: TextSource,
+    val step: Double? = null,
+    val x: Double? = null,
+    val xBounds: RangePair? = null,
+    val xStateKey: String? = null,
+    val y: Double? = null,
+    val yBounds: RangePair? = null,
+    val yStateKey: String? = null,
+)
+
+data class DrawingManipulation(
+    val panX: DrawingAxisBinding? = null,
+    val panY: DrawingAxisBinding? = null,
+    val reset: Boolean = false,
+    val x: DrawingAxisBinding? = null,
+    val y: DrawingAxisBinding? = null,
+    val zoom: DrawingAxisBinding? = null,
+)
+
 data class EffectClass(val hostEffect: HostEffect, val determinism: Determinism)
 
 /**
@@ -711,11 +763,27 @@ data class FormField(
     val required: Boolean = false,
     val help: TextSource? = null,
     val rule: FieldRule? = null,
+    val affordance: Affordance? = null,
 )
 
 data class MountChannel(val direction: MountDirection, val messageShape: String? = null)
 
 data class InvokeArg(val addr: String, val value: String)
+
+data class KeyBinding(val action: Action, val key: BoxKey)
+
+data class MarkdownCitation(val label: TextSource? = null, val name: String, val reference: String)
+
+data class MetricComparison(
+    val label: TextSource,
+    val value: Binding,
+    val format: ValueFormat = NoValueFormat,
+    val polarity: TrendPolarity = TrendPolarity.HigherIsBetter,
+)
+
+data class RangePair(val max: Double, val min: Double)
+
+data class SelectOptionGroup(val label: String, val values: List<String>)
 
 /** Semantic style facet (WIRE_FORMAT.md 3.1). `role` / `voice` are held as raw tokens (render-only). */
 data class SemanticStyle(
@@ -732,6 +800,8 @@ data class SemanticStyle(
      * the opposite one in silence.
      */
     val direction: TextDirection = TextDirection.auto,
+    val appearance: Appearance = Appearance.Auto,
+    val surface: SurfaceRole = SurfaceRole.Auto,
 )
 
 /**
@@ -750,9 +820,12 @@ data class StaticRows(
     val rows: List<List<TextSource>>,
     val defaultSort: DefaultSort? = null,
     val sortable: Boolean? = null,
+    val citations: List<TableCitation> = emptyList(),
 )
 
 data class TabHeader(val label: TextSource, val icon: String? = null, val disabled: Binding? = null)
+
+data class TableCitation(val column: Int, val label: TextSource? = null, val reference: String, val row: Int)
 
 /**
  * One timed-text track on a [Media] element (WIRE_FORMAT.md 3.6.6, Phase 1110).
@@ -885,6 +958,15 @@ data class ConfirmAction(val prompt: TextSource, val onConfirm: Action, val onCa
  */
 data class FocusAction(val nodeId: String) : Action
 
+data class ChooseAction(
+    val condition: Binding,
+    val whenTrue: Action,
+    val whenFalse: Action? = null,
+    val exit: Binding? = null,
+) : Action
+
+data class RequireAction(val condition: Binding) : Action
+
 /**
  * A reactive value source. Closure-bearing accessors (`Computed.fn`, `Query.accessor`)
  * do not survive the wire — the render projection keeps the declarative skeleton (names,
@@ -996,11 +1078,15 @@ sealed interface ValueFormat
 
 data object NoValueFormat : ValueFormat
 
-data class NumberValueFormat(val decimals: Int? = null) : ValueFormat
+data class NumberValueFormat(val decimals: Int? = null, val locale: LocaleSource? = null) : ValueFormat
 
-data class CurrencyValueFormat(val code: String) : ValueFormat
+data class CurrencyValueFormat(
+    val code: String,
+    val decimals: Int? = null,
+    val locale: LocaleSource? = null,
+) : ValueFormat
 
-data class PercentValueFormat(val decimals: Int? = null) : ValueFormat
+data class PercentValueFormat(val decimals: Int? = null, val locale: LocaleSource? = null) : ValueFormat
 
 data class SignificantDigitsValueFormat(val digits: Int) : ValueFormat
 
@@ -1082,6 +1168,8 @@ data class EventMarker(val at: ChartAnnotationX, val label: TextSource? = null) 
 /** A shaded interval on either axis, and the one member that draws BEHIND every series. */
 data class RangeBand(val range: ChartAnnotationRange, val label: TextSource? = null) : ChartAnnotation
 
+data class ReferenceLineX(val value: Double, val label: TextSource? = null) : ChartAnnotation
+
 /**
  * Phase 1492 (4l) — a range band's PAIR: two of the same address form, on one axis.
  *
@@ -1106,6 +1194,16 @@ sealed interface ChartAnnotationX
 data class CategoryAddress(val key: String) : ChartAnnotationX
 
 data class DateAddress(val iso: String) : ChartAnnotationX
+
+sealed interface ChartScale
+
+data class SequentialChartScale(val min: Double? = null, val max: Double? = null) : ChartScale
+
+data class DivergingChartScale(
+    val midpoint: Double? = null,
+    val min: Double? = null,
+    val max: Double? = null,
+) : ChartScale
 
 sealed interface ColumnWidth
 
@@ -1264,12 +1362,27 @@ data class TokensField(
     val allowFreeText: Boolean = true,
 ) : FormFieldKind
 
+data class CurveField(
+    val method: CurveMethod = CurveMethod.Linear,
+    val value: Binding,
+    val x: RangePair,
+    val y: RangePair,
+) : FormFieldKind
+
+data class SliderField(
+    val max: Double,
+    val min: Double,
+    val step: Double? = null,
+    val unit: String? = null,
+    val value: Binding,
+) : FormFieldKind
+
 /** The `Binding.Format` numeric format DU (`isoCode`-carrying currency; adds Date / RelativeTime). */
 sealed interface NumberFormat
 
 data class NumberNumberFormat(val decimals: Int? = null) : NumberFormat
 
-data class CurrencyNumberFormat(val isoCode: String) : NumberFormat
+data class CurrencyNumberFormat(val isoCode: String, val decimals: Int? = null) : NumberFormat
 
 data class PercentNumberFormat(val decimals: Int? = null) : NumberFormat
 

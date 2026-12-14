@@ -99,7 +99,6 @@ val DIALECT: List<DialectEntry> =
             "a group item's only wire-surviving member is its label; see CellKindErased.ButtonGroup.buttons",
         ),
         TypeNotModelled("DateTimeRangePair", RAW_STATIC_PAIR),
-        TypeNotModelled("RangePair", RAW_STATIC_PAIR),
         TypeNotModelled("SelectOption", "an option set arrives through a Binding the projection does not type element-wise"),
         TypeNotModelled("MapMarker", "a marker set arrives through a Binding the projection does not type element-wise"),
         TypeNotModelled("StyleDelta", "a style delta is an op payload, and a render projection decodes no op"),
@@ -111,7 +110,6 @@ val DIALECT: List<DialectEntry> =
         // ------------------------------------------------------------------------------------- //
         // Enums
         // ------------------------------------------------------------------------------------- //
-        EnumOrder("BoxRole", listOf("Group", "Card", "Dashboard", "Separator"), ENUM_ORDER),
         ExtraEnumCase(
             "ChannelDirection",
             "InOnly",
@@ -137,7 +135,7 @@ val DIALECT: List<DialectEntry> =
         Optionality("SemanticStyle", "role", true, "null", "a raw token that is absent is null; the identity default is the renderer's"),
         FieldType("SemanticStyle", "voice", "String", "held as the raw token (render-only)"),
         Optionality("SemanticStyle", "voice", true, "null", "a raw token that is absent is null; the identity default is the renderer's"),
-        FieldOrder("SemanticStyle", listOf("emphasis", "tone", "weight", "role", "voice", "direction"), ORDER),
+        FieldOrder("SemanticStyle", listOf("emphasis", "tone", "weight", "role", "voice", "direction", "appearance", "surface"), ORDER),
         PresenceFlag("StateBehaviour", "onError", "hasOnError", "the closure is unobservable; that one was declared is the readable fact"),
         FieldOrder("StateBehaviour", listOf("onLoading", "onEmpty", "hasOnError"), ORDER),
         FieldType("Accessibility", "liveRegion", "String", "held as its checked lower-case token"),
@@ -158,7 +156,7 @@ val DIALECT: List<DialectEntry> =
         FieldOrder("EffectClass", listOf("hostEffect", "determinism"), ORDER),
         FieldOrder("FieldRule", listOf("format", "pattern", "minLength", "maxLength", "compare", "message"), ORDER),
         FieldOrder("FilterSpec", listOf("name", "label", "kind"), ORDER),
-        FieldOrder("StaticRows", listOf("headers", "rows", "defaultSort", "sortable"), ORDER),
+        FieldOrder("StaticRows", listOf("headers", "rows", "defaultSort", "sortable", "citations"), ORDER),
         FieldOrder("TrackEntry", listOf("kind", "src", "srcLang", "label", "default"), ORDER),
         FieldOrder("TransformParam", listOf("name", "from"), ORDER),
         FieldOrder("TreeItem", listOf("id", "label", "children", "icon"), ORDER),
@@ -166,13 +164,14 @@ val DIALECT: List<DialectEntry> =
         // ------------------------------------------------------------------------------------- //
         // Kinds
         // ------------------------------------------------------------------------------------- //
-        FieldOrder("Box", listOf("children", "layout", "role", "heading", "breakBefore", "keepTogether"), ORDER),
-        FieldOrder("Button", listOf("label", "onClick", "variant", "disabled", "icon"), ORDER),
+        FieldOrder("Box", listOf("children", "layout", "role", "heading", "breakBefore", "keepTogether", "themeScope", "keyBindings"), ORDER),
+        FieldOrder("Button", listOf("label", "onClick", "disabled", "icon", "affordance"), ORDER),
         FieldOrder(
             "Chart",
             listOf(
                 "kind", "source", "xField", "yFields", "stacked", "title", "annotations", "valueFormat", "xTitle", "yTitle",
-                "subtitle", "legendPosition", "dataLabels", "xScale",
+                "subtitle", "legendPosition", "dataLabels", "xScale", "scale", "withheldField", "interval", "sizeField",
+                "sortBy", "pathField",
             ),
             ORDER,
         ),
@@ -193,14 +192,14 @@ val DIALECT: List<DialectEntry> =
             listOf(
                 "columns", "source", "editable", "rowKeyField", "staticRows", "sortStateKey", "pageStateKey", "editStateKey",
                 "pageSize", "defaultSort", "keepRowsTogether", "repeatHeader", "exportable", "transferInKey", "transferOutKey",
-                "rowActionDeclared", "reorderable", "windowStateKey", "rowTotal",
+                "rowActionDeclared", "reorderable", "windowStateKey", "rowTotal", "editOpKey",
             ),
             ORDER,
         ),
         FieldOrder("Disclosure", listOf("children", "heading", "open", "defaultOpen"), ORDER),
-        FieldOrder("Drawing", listOf("shapes", "style", "viewBox", "title", "description"), ORDER),
-        FieldOrder("Embed", listOf("src", "title", "aspectRatio", "permissions"), ORDER),
-        FieldOrder("Fact", listOf("label", "value", "emphasis", "tone", "help", "icon"), ORDER),
+        FieldOrder("Drawing", listOf("shapes", "style", "viewBox", "title", "description", "handles", "manipulation"), ORDER),
+        FieldOrder("Embed", listOf("src", "title", "aspectRatio", "permissions", "srcDoc"), ORDER),
+        FieldOrder("Fact", listOf("label", "value", "help", "icon", "reference"), ORDER),
         FieldOrder(
             "FileUpload",
             listOf(
@@ -218,26 +217,19 @@ val DIALECT: List<DialectEntry> =
             "the shipped shape distinguishes an absent effect class from the declared (Deterministic, Pure) default",
         ),
         FieldOrder("FragmentDecl", listOf("name", "body", "holes", "effect"), ORDER),
-        FieldOrder("Icon", listOf("icon", "label", "size", "tone"), ORDER),
+        FieldOrder("Icon", listOf("icon", "label", "size"), ORDER),
         FieldOrder("Image", listOf("alt", "src", "variant", "fit", "aspectRatio", "loading", "caption", "srcSet", "expandable"), ORDER),
-        FieldOrder("LabelValueRow", listOf("label", "value", "format", "emphasis", "help"), ORDER),
+        FieldOrder("LabelValueRow", listOf("label", "value", "format", "help"), ORDER),
         FieldOrder("Math", listOf("display", "source"), ORDER),
         FieldOrder("Media", listOf("label", "src", "kind", "controls", "loop", "tracks", "transcript"), ORDER),
         FieldOrder(
             "Metric",
-            listOf("label", "value", "format", "emphasis", "tone", "weight", "icon", "subtext", "trend", "trendFormat", "trendPolarity"),
+            listOf("label", "value", "format", "icon", "subtext", "trend", "trendFormat", "trendPolarity", "comparisons"),
             ORDER,
         ),
         FieldOrder("Modal", listOf("children", "dismissable", "open", "heading", "onDismiss", "modality", "anchor"), ORDER),
         FieldOrder("Mount", listOf("scopeId", "capabilities", "channel", "inputs"), ORDER),
-        Optionality(
-            "Select",
-            "multiple",
-            false,
-            "false",
-            "absent reads as single-select; the projection hands out the resolved flag rather than a third state",
-        ),
-        FieldOrder("Select", listOf("label", "source", "multiple", "value", "values", "placeholder", "disabled"), ORDER),
+        FieldOrder("Select", listOf("label", "source", "multiple", "value", "values", "placeholder", "disabled", "groups", "affordance"), ORDER),
         Optionality(
             "Stepper",
             "activeStep",
@@ -261,7 +253,7 @@ val DIALECT: List<DialectEntry> =
             "the decoder restores the declared Static 0 itself, so the shipped shape takes the binding without a default",
         ),
         FieldOrder("Tabs", listOf("activeIndex", "children", "orientation", "activeTag", "tabTags", "tabHeaders"), ORDER),
-        FieldOrder("Toast", listOf("message", "open", "tone", "dismissable"), ORDER),
+        FieldOrder("Toast", listOf("message", "open", "dismissable"), ORDER),
         FieldOrder("Tree", listOf("items", "expandedStateKey", "selectionStateKey"), ORDER),
         // ------------------------------------------------------------------------------------- //
         // Union cases
@@ -301,6 +293,8 @@ val DIALECT: List<DialectEntry> =
         Optionality("FormFieldKind.Rating", "value", false, null, AUTO_BOUND),
         Optionality("FormFieldKind.Color", "value", false, null, AUTO_BOUND),
         Optionality("FormFieldKind.Tokens", "value", false, null, AUTO_BOUND),
+        Optionality("FormFieldKind.Slider", "value", false, null, AUTO_BOUND),
+        Optionality("FormFieldKind.Curve", "value", false, null, AUTO_BOUND),
         FieldOrder("Shape.Rectangle", listOf("x", "y", "width", "height", "style", "cornerRadius"), ORDER),
         FieldType("TextSource.I18n", "args", "JsonValue", "the argument map is held as the raw object the decoder checked"),
         Optionality("TextSource.I18n", "args", true, "null", "the shipped shape takes an argument-free key without an empty map"),

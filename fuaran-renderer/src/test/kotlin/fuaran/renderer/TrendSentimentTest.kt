@@ -11,6 +11,7 @@ import fuaran.ui.JsonNumber
 import fuaran.ui.LiteralText
 import fuaran.ui.Metric
 import fuaran.ui.Node
+import fuaran.ui.SemanticStyle
 import fuaran.ui.StaticBinding
 import fuaran.ui.ToneVariant
 import fuaran.ui.TrendPolarity
@@ -43,11 +44,11 @@ class TrendSentimentTest {
     private fun metric(polarity: TrendPolarity, trend: String, tone: ToneVariant = ToneVariant.Default) =
         Node(
             id = "m",
+            style = SemanticStyle(tone = tone),
             kind =
                 Metric(
                     label = LiteralText("Revenue"),
                     value = StaticBinding(JsonNumber("42.0")),
-                    tone = tone,
                     trend = StaticBinding(JsonNumber(trend)),
                     trendPolarity = polarity,
                 ),

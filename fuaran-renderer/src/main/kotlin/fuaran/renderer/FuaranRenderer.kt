@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fuaran.ui.Appearance
 import fuaran.ui.Audio
 import fuaran.ui.AutoLayout
 import fuaran.ui.Badge
@@ -57,7 +59,6 @@ import fuaran.ui.BoxRole
 import fuaran.ui.Button
 import fuaran.ui.ButtonCell
 import fuaran.ui.ButtonGroupCell
-import fuaran.ui.ButtonVariant
 import fuaran.ui.Callout
 import fuaran.ui.Chart
 import fuaran.ui.CheckboxCell
@@ -66,6 +67,7 @@ import fuaran.ui.ChoiceField
 import fuaran.ui.CodeBlock
 import fuaran.ui.ColorField
 import fuaran.ui.ComboboxField
+import fuaran.ui.CurveField
 import fuaran.ui.Custom
 import fuaran.ui.CustomCell
 import fuaran.ui.DataGrid
@@ -73,10 +75,12 @@ import fuaran.ui.DateCell
 import fuaran.ui.DateTimeField
 import fuaran.ui.DateTimeRangeField
 import fuaran.ui.Disclosure
+import fuaran.ui.Divider
 import fuaran.ui.Drawing
 import fuaran.ui.EditableCell
 import fuaran.ui.Embed
 import fuaran.ui.EmbedPermission
+import fuaran.ui.Emphasis
 import fuaran.ui.ErrorBoundary
 import fuaran.ui.Fact
 import fuaran.ui.FileUpload
@@ -124,13 +128,17 @@ import fuaran.ui.ResolvedRows
 import fuaran.ui.ScrollArea
 import fuaran.ui.SegmentedChoiceField
 import fuaran.ui.Select
+import fuaran.ui.SemanticStyle
 import fuaran.ui.Skeleton
+import fuaran.ui.SliderField
 import fuaran.ui.Sparkline
 import fuaran.ui.SplitPanel
 import fuaran.ui.Stepper
 import fuaran.ui.SummaryList
+import fuaran.ui.SurfaceRole
 import fuaran.ui.Switch
 import fuaran.ui.Tabs
+import fuaran.ui.Text as TextNode
 import fuaran.ui.TextAreaField
 import fuaran.ui.TextCell
 import fuaran.ui.TextField
@@ -185,7 +193,8 @@ fun FuaranNode(node: Node, ctx: BindingContext = BindingContext.Empty) {
 private fun RenderNodeKind(node: Node, ctx: BindingContext) {
     when (val k = node.kind) {
         // Layout
-        is Box -> RenderBox(k, ctx)
+        is Box -> RenderBox(k, node.style, ctx)
+        is Divider -> RenderDivider(k, ctx)
         is SplitPanel -> RenderSplitPanel(k, ctx)
         is Tabs -> RenderTabs(k, ctx)
         is Stepper -> RenderStepper(k, ctx)
@@ -196,30 +205,31 @@ private fun RenderNodeKind(node: Node, ctx: BindingContext) {
         is Mount -> InfoCard("Mount", k.scopeId + " · " + k.capabilities.joinToString(","))
         is Switch -> RenderSwitch(k, ctx)
         // Display
-        is Heading -> RenderHeading(k, ctx)
+        is Heading -> RenderHeading(k, node.style, ctx)
+        is TextNode -> RenderTextNode(k, node.style, ctx)
         is Markdown -> Text(ctx.resolveText(k.text), modifier = Modifier.padding(2.dp))
-        is Metric -> RenderMetric(k, ctx)
-        is Badge -> RenderBadge(k, ctx)
+        is Metric -> RenderMetric(k, node.style, ctx)
+        is Badge -> RenderBadge(k, node.style, ctx)
         is Sparkline -> RenderSparkline()
-        is Callout -> RenderCallout(k, ctx)
-        is Progress -> RenderProgress(k, ctx)
+        is Callout -> RenderCallout(k, node.style, ctx)
+        is Progress -> RenderProgress(k, node.style, ctx)
         is Skeleton -> RenderSkeleton(k)
-        is LabelValueRow -> RenderLabelValueRow(k, ctx)
-        is Fact -> RenderFact(k, ctx)
-        is Icon -> RenderIcon(k, ctx)
+        is LabelValueRow -> RenderLabelValueRow(k, node.style, ctx)
+        is Fact -> RenderFact(k, node.style, ctx)
+        is Icon -> RenderIcon(k, node.style, ctx)
         is Link -> RenderLink(k, ctx)
         is Image -> RenderImage(k, ctx)
         is Media -> RenderMedia(k, ctx)
         is Embed -> RenderEmbed(k, ctx)
         is Tree -> RenderTree(k, ctx)
         is ListNode -> RenderList(k, ctx)
-        is Toast -> RenderToast(k, ctx)
+        is Toast -> RenderToast(k, node.style, ctx)
         is CodeBlock -> RenderCodeBlock(k)
         is Math -> Text(k.source, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(2.dp))
         is Drawing -> RenderDrawing(k, ctx)
         // Input
         is Form -> RenderForm(k, ctx)
-        is Button -> RenderButton(k, ctx)
+        is Button -> RenderButton(k, node.style, ctx)
         is FileUpload -> RenderFileUpload(k, ctx)
         is Select -> RenderSelect(k, ctx)
         is Filters -> RenderFilters(k, ctx)
@@ -324,16 +334,36 @@ private fun RenderChildren(children: List<Node>, layout: BoxLayout, ctx: Binding
 // --------------------------------------------------------------------------- //
 
 @Composable
-private fun RenderBox(k: Box, ctx: BindingContext) {
+private fun RenderBox(k: Box, style: SemanticStyle?, ctx: BindingContext) {
     val body: @Composable () -> Unit = {
         k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 2.dp)) }
         RenderChildren(k.children, k.layout, ctx)
     }
+    if (style?.surface == SurfaceRole.Region || style?.appearance == Appearance.Outline) {
+        Card(Modifier.padding(4.dp)) { Column(Modifier.padding(10.dp)) { body() } }
+        return
+    }
     when (k.role) {
-        BoxRole.Card -> Card(Modifier.padding(4.dp)) { Column(Modifier.padding(10.dp)) { body() } }
-        BoxRole.Dashboard -> Column(Modifier.padding(8.dp)) { body() }
         BoxRole.Group -> Column(Modifier.padding(2.dp)) { body() }
-        BoxRole.Separator -> HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        BoxRole.Section, BoxRole.Main, BoxRole.Navigation, BoxRole.Aside, BoxRole.Header, BoxRole.Footer ->
+            Column(Modifier.padding(8.dp)) { body() }
+    }
+}
+
+@Composable
+private fun RenderDivider(k: Divider, ctx: BindingContext) {
+    val label = k.label?.let { ctx.resolveText(it) }?.ifBlank { null }
+    if (label == null) {
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+    } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        ) {
+            HorizontalDivider(Modifier.weight(1f))
+            Text(label, fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(horizontal = 8.dp))
+            HorizontalDivider(Modifier.weight(1f))
+        }
     }
 }
 
@@ -441,35 +471,33 @@ private fun RenderSwitch(k: Switch, ctx: BindingContext) {
 // --------------------------------------------------------------------------- //
 
 @Composable
-private fun RenderHeading(k: Heading, ctx: BindingContext) {
-    val size = when (k.level.coerceIn(1, 6)) {
-        1 -> 26.sp
-        2 -> 22.sp
-        3 -> 19.sp
-        4 -> 17.sp
-        5 -> 15.sp
-        else -> 13.sp
-    }
+private fun RenderHeading(k: Heading, style: SemanticStyle?, ctx: BindingContext) {
+    val rs = resolveStyle(style)
+    val size = (headingSizeSp(style?.role, k.level) * rs.scale).sp
     Text(ctx.resolveText(k.text), fontSize = size, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 2.dp))
 }
 
 @Composable
-private fun RenderMetric(k: Metric, ctx: BindingContext) {
+private fun RenderTextNode(k: TextNode, style: SemanticStyle?, ctx: BindingContext) {
+    val rs = resolveStyle(style)
+    val tint = if (style != null && style.tone != ToneVariant.Default) rs.swatch.accent else Color.Unspecified
+    Text(
+        ctx.resolveText(k.text),
+        fontWeight = rs.weight,
+        color = tint,
+        modifier = Modifier.padding(2.dp),
+    )
+}
+
+@Composable
+private fun RenderMetric(k: Metric, style: SemanticStyle?, ctx: BindingContext) {
     // The metric value carries the tone accent — server-emitted tone, native styling.
-    val accent = tone(k.tone).accent
+    val accent = tone(style?.tone ?: ToneVariant.Default).accent
     Column(Modifier.padding(4.dp)) {
         Text(ctx.resolveText(k.label), fontSize = 12.sp, color = Color.Gray)
         Text(ctx.resolve(k.value), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = accent)
         k.subtext?.let { Text(ctx.resolveText(it), fontSize = 11.sp, color = Color.Gray) }
         k.trend?.let {
-            // Phase 867 (WIRE_FORMAT.md 3.6.1) — the trend reads through its declared polarity.
-            // The numeric text is UNCHANGED by that reading; what the sentiment adds is a colour
-            // and a glyph beside it. `k.tone` is not consulted here and is not written to: the
-            // palette entries below are selected by SENTIMENT, so an emitter's deliberate
-            // `Critical` tile survives a metric that is improving from a bad place.
-            //
-            // The decisions are next door in `TrendSentiment.kt`, which carries no Compose import
-            // so they are asserted in the plain-JVM gate; this is the thin application half.
             val text = ctx.resolve(it)
             val sentiment = trendSentiment(k.trendPolarity, text)
             val tint = when (sentiment) {
@@ -479,10 +507,6 @@ private fun RenderMetric(k: Metric, ctx: BindingContext) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (sentiment != null) {
-                    // The label sits on the GLYPH rather than on the trend text. On the text it
-                    // would OVERRIDE the number and assistive technology would hear "improving"
-                    // and lose the reading; here it is announced beside it. The reference tiers
-                    // place it the same way and record the same reason.
                     Text(
                         sentiment.glyph,
                         fontSize = 11.sp,
@@ -502,8 +526,8 @@ private fun RenderMetric(k: Metric, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderBadge(k: Badge, ctx: BindingContext) {
-    val swatch = badge(k.variant)
+private fun RenderBadge(k: Badge, style: SemanticStyle?, ctx: BindingContext) {
+    val swatch = tone(style?.tone ?: ToneVariant.Subdued)
     CBox(
         Modifier
             .background(swatch.container, RoundedCornerShape(8.dp))
@@ -524,8 +548,8 @@ private fun RenderSparkline() {
 }
 
 @Composable
-private fun RenderCallout(k: Callout, ctx: BindingContext) {
-    val swatch = tone(k.tone)
+private fun RenderCallout(k: Callout, style: SemanticStyle?, ctx: BindingContext) {
+    val swatch = tone(style?.tone ?: ToneVariant.Default)
     CBox(Modifier.background(swatch.container, RoundedCornerShape(6.dp)).padding(4.dp)) {
         Column(Modifier.padding(10.dp)) {
             k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.Bold, color = swatch.onContainer) }
@@ -535,17 +559,14 @@ private fun RenderCallout(k: Callout, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderProgress(k: Progress, ctx: BindingContext) {
+private fun RenderProgress(k: Progress, style: SemanticStyle?, ctx: BindingContext) {
     Column {
         k.label?.let { Text(ctx.resolveText(it), fontSize = 12.sp) }
-        val accent = tone(k.tone).accent
+        val accent = tone(style?.tone ?: ToneVariant.Default).accent
         if (k.indeterminate) {
             LinearProgressIndicator(Modifier.fillMaxWidth(), color = accent)
         } else {
             LinearProgressIndicator(
-                // Resolved as `Double` and narrowed HERE, at the platform boundary: Compose demands a
-                // Float, and this is the one place where losing precision costs a pixel rather than
-                // the author's own lexeme (Phase 1541).
                 progress = { ctx.resolveDouble(k.fraction, 0.0).toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
                 color = accent,
@@ -570,23 +591,26 @@ private fun RenderSkeleton(k: Skeleton) {
 }
 
 @Composable
-private fun RenderLabelValueRow(k: LabelValueRow, ctx: BindingContext) {
+private fun RenderLabelValueRow(k: LabelValueRow, style: SemanticStyle?, ctx: BindingContext) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(ctx.resolveText(k.label), color = Color.Gray)
-        Text(ctx.resolve(k.value), fontWeight = if (k.emphasis) FontWeight.Bold else FontWeight.Normal)
+        Text(
+            ctx.resolve(k.value),
+            fontWeight = if (style?.emphasis == Emphasis.Loud) FontWeight.Bold else FontWeight.Normal,
+        )
     }
 }
 
 @Composable
-private fun RenderFact(k: Fact, ctx: BindingContext) {
+private fun RenderFact(k: Fact, style: SemanticStyle?, ctx: BindingContext) {
     // The labeled text-fact — Metric's complementary kind: label + TextSource value.
-    val accent = tone(k.tone).accent
+    val accent = tone(style?.tone ?: ToneVariant.Default).accent
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(ctx.resolveText(k.label), color = Color.Gray)
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 ctx.resolveText(k.value),
-                fontWeight = if (k.emphasis) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = if (style?.emphasis == Emphasis.Loud) FontWeight.Bold else FontWeight.Normal,
                 color = accent,
             )
             k.help?.let { Text(ctx.resolveText(it), fontSize = 11.sp, color = Color.Gray) }
@@ -595,16 +619,7 @@ private fun RenderFact(k: Fact, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderIcon(k: Icon, ctx: BindingContext) {
-    // The uniform icon-hook contract the HTML hosts also honour: the glyph NAME is the payload
-    // and the HOST owns the name -> glyph mapping, so this floor must not invent a glyph set.
-    // What it CAN do faithfully is carry the name, the size and the tone through, and get the
-    // accessibility right - which is the half a placeholder box would silently drop.
-    //
-    // Accessibility mirrors the HTML hosts exactly: no `label` means DECORATIVE, so the node is
-    // cleared from the semantics tree rather than read out as its internal glyph name; a labelled
-    // icon carries the label instead. An icon announced as "sparkles" is worse than one announced
-    // as nothing at all.
+private fun RenderIcon(k: Icon, style: SemanticStyle?, ctx: BindingContext) {
     val px = when (k.size) {
         IconSize.Small -> 12.sp
         IconSize.Medium -> 16.sp
@@ -613,13 +628,10 @@ private fun RenderIcon(k: Icon, ctx: BindingContext) {
     Text(
         text = k.icon,
         fontSize = px,
-        color = tone(k.tone).accent,
+        color = tone(style?.tone ?: ToneVariant.Default).accent,
         modifier = Modifier
             .padding(2.dp)
             .semantics {
-                // Bound outside the lambda: `k.label` is a property of a data class the
-                // compiler cannot prove is unchanged across the closure boundary, so the
-                // smart cast is unavailable inside it.
                 val described = k.label
                 if (described != null) {
                     contentDescription = described
@@ -892,8 +904,8 @@ private fun RenderList(k: ListNode, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderToast(k: Toast, ctx: BindingContext) {
-    val swatch = tone(k.tone)
+private fun RenderToast(k: Toast, style: SemanticStyle?, ctx: BindingContext) {
+    val swatch = tone(style?.tone ?: ToneVariant.Default)
     CBox(Modifier.background(swatch.container, RoundedCornerShape(6.dp)).padding(4.dp)) {
         Text(ctx.resolveText(k.message), color = swatch.onContainer, modifier = Modifier.padding(8.dp))
     }
@@ -1190,6 +1202,23 @@ private fun RenderFormField(field: FormField, ctx: BindingContext) {
                 }
             }
         }
+        is SliderField -> {
+            var v by remember { mutableStateOf(ctx.resolveDouble(kind.value, kind.min).toFloat()) }
+            val key = stateKeyOf(kind.value)
+            val unitSuffix = kind.unit?.let { " $it" }.orEmpty()
+            Column {
+                Text("$label: $v$unitSuffix", fontSize = 12.sp)
+                Slider(
+                    value = v.coerceIn(kind.min.toFloat(), kind.max.toFloat()),
+                    onValueChange = { v = it; if (key != null) sink?.writeBack(key, it.toDouble()) },
+                    valueRange = kind.min.toFloat()..kind.max.toFloat(),
+                )
+            }
+        }
+        is CurveField -> {
+            val summary = ctx.resolve(kind.value).ifEmpty { "—" }
+            Text("$label (${kind.method.wire}): $summary", fontSize = 12.sp, color = Color.Gray)
+        }
     }
 }
 
@@ -1241,30 +1270,60 @@ private fun RenderFileUpload(k: FileUpload, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderButton(k: Button, ctx: BindingContext) {
+private fun RenderButton(k: Button, style: SemanticStyle?, ctx: BindingContext) {
     val enabled = !ctx.resolveBool(k.disabled)
     val label = ctx.resolveText(k.label)
-    // Interaction round-trip (Phase 545): dispatch onClick through the live host when one is present;
-    // inert (the pre-545 static-render behaviour) when LocalActionSink is null.
     val sink = LocalActionSink.current
     val onClick: () -> Unit = { sink?.dispatch(k.onClick) }
-    when (k.variant) {
-        ButtonVariant.Primary, ButtonVariant.Destructive -> M3Button(onClick = onClick, enabled = enabled) { Text(label) }
-        ButtonVariant.Secondary -> OutlinedButton(onClick = onClick, enabled = enabled) { Text(label) }
-        ButtonVariant.Tertiary -> TextButton(onClick = onClick, enabled = enabled) { Text(label) }
+    when (style?.appearance ?: Appearance.Outline) {
+        Appearance.Solid -> M3Button(onClick = onClick, enabled = enabled) { Text(label) }
+        Appearance.Plain -> TextButton(onClick = onClick, enabled = enabled) { Text(label) }
+        Appearance.Auto, Appearance.Subtle, Appearance.Outline -> OutlinedButton(onClick = onClick, enabled = enabled) { Text(label) }
     }
 }
 
 @Composable
 private fun RenderSelect(k: Select, ctx: BindingContext) {
-    val display = k.value?.let { ctx.resolve(it) }.orEmpty().ifEmpty { k.placeholder?.let { ctx.resolveText(it) }.orEmpty() }
-    OutlinedTextField(
-        value = display,
-        onValueChange = {},
-        label = { Text(ctx.resolveText(k.label)) },
-        readOnly = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    val currentDisplay =
+        if (k.multiple) {
+            k.values?.let { ctx.resolve(it) }.orEmpty()
+        } else {
+            k.value?.let { ctx.resolve(it) }.orEmpty()
+        }
+    val display = currentDisplay.ifEmpty { k.placeholder?.let { ctx.resolveText(it) }.orEmpty() }
+    val sections =
+        if (k.groups.isNotEmpty()) {
+            selectOptionSections(ctx.resolveJson(k.source), k.groups)
+        } else {
+            emptyList()
+        }
+    Column {
+        OutlinedTextField(
+            value = display,
+            onValueChange = {},
+            label = { Text(ctx.resolveText(k.label)) },
+            readOnly = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        sections.forEach { section ->
+            section.label?.let { header ->
+                Text(
+                    header,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.Gray,
+                    modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+                )
+            }
+            section.options.forEach { opt ->
+                Text(
+                    opt.label,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = if (section.label != null) 8.dp else 0.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable

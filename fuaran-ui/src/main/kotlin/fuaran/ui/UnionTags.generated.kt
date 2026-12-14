@@ -3,7 +3,7 @@
 //
 // GENERATED from the wire corpus's idl.json — do not edit.
 //   generator: fuaran-ui/src/test/kotlin/fuaran/ui/idl/ModelGenerator.kt
-//   idl.json sha256: e9ff0a22d727111d3d847a689655149081bdd1203f66ea2417905e13cd1791c7
+//   idl.json sha256: 1b7b15be5e13c2b421ef05730d90ba8b3fbbb3f0347fe479cf74ca057917f23b
 // Regenerate with FUARAN_IDL_REGENERATE=1 (see IdlModelCheck.kt); the drift check fails while this is stale.
 package fuaran.ui
 
@@ -27,6 +27,8 @@ internal enum class ActionTag(override val wire: String) : WireEnum {
     Print("Print"),
     Confirm("Confirm"),
     Focus("Focus"),
+    Choose("Choose"),
+    Require("Require"),
 }
 
 /**
@@ -118,6 +120,7 @@ internal enum class ChartAnnotationTag(override val wire: String) : WireEnum {
     ReferenceLine("ReferenceLine"),
     EventMarker("EventMarker"),
     RangeBand("RangeBand"),
+    ReferenceLineX("ReferenceLineX"),
 }
 
 /**
@@ -138,6 +141,16 @@ internal enum class ChartAnnotationRangeTag(override val wire: String) : WireEnu
 internal enum class ChartAnnotationXTag(override val wire: String) : WireEnum {
     Category("Category"),
     Date("Date"),
+}
+
+/**
+ * The wire case tags of the IDL union `ChartScale`, in IDL case order — what the decoder
+ * dispatches a `$type` on. Its `when` over this set has no `else`, so a case added to the IDL and
+ * regenerated is a compile error in the decoder until its arm is written.
+ */
+internal enum class ChartScaleTag(override val wire: String) : WireEnum {
+    Sequential("Sequential"),
+    Diverging("Diverging"),
 }
 
 /**
@@ -185,6 +198,8 @@ internal enum class FormFieldKindTag(override val wire: String) : WireEnum {
     Rating("Rating"),
     Color("Color"),
     Tokens("Tokens"),
+    Curve("Curve"),
+    Slider("Slider"),
 }
 
 /**

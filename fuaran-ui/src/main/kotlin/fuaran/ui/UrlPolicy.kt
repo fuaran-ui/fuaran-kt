@@ -274,7 +274,7 @@ val TrackEntry.sanitizedSrc: SanitizedUrl
  */
 val Embed.sanitizedSrc: SanitizedUrl
     get() =
-        src.literalString?.let { raw ->
+        src?.literalString?.let { raw ->
             val trimmed = FuaranUrlPolicy.normaliseForFloor(raw)
             when (FuaranUrlPolicy.schemeOf(trimmed)) {
                 "https" -> SanitizedUrl.Allowed(trimmed)

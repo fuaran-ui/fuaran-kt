@@ -356,8 +356,10 @@ private fun decodeNode(value: JsonValue, path: String): Node {
             obj["id"] ?: throw FuaranDecodeException(FuaranDecodeException.MISSING_FIELD, "$path.id", "required field absent")
         val id = idValue.str("$path.id")
         if (id.isEmpty()) throw FuaranDecodeException(FuaranDecodeException.EMPTY_NODE_ID, "$path.id", "node id is empty")
-        val kind = decodeNodeKind(obj.req("kind", path), "$path.kind")
-        val style = obj["style"]?.let { decodeStyle(it, "$path.style") }
+        val kindValue = obj.req("kind", path)
+        val kind = decodeNodeKind(kindValue, "$path.kind")
+        val baseStyle = obj["style"]?.let { decodeStyle(it, "$path.style") }
+        val style = liftLegacyNodeStyle(kindValue, baseStyle)
         val state = obj["state"]?.let { decodeState(it, "$path.state") }
         val accessibility = obj["accessibility"]?.let { decodeAccessibility(it, "$path.accessibility") }
         // 3.1 the tooltip trait (Phase 1112) — a node-level TRAIT read from the ENVELOPE, never
@@ -418,26 +420,48 @@ private fun toneVariantOf(raw: String, path: String): ToneVariant =
  * One reader per vocabulary, for the reason the tone reader states: a second reader at a second
  * position is exactly how one position comes to accept a spelling the other refuses.
  */
-private fun badgeVariantOf(raw: String, path: String): BadgeVariant =
+private fun legacyBadgeVariantOf(raw: String, path: String): ToneVariant =
     when (raw) {
-        "Default" -> BadgeVariant.Neutral
-        "Danger", "Negative" -> BadgeVariant.Critical
-        "Positive" -> BadgeVariant.Success
-        else -> enumOf<BadgeVariant>(raw, path)
+        "Neutral", "Default" -> ToneVariant.Subdued
+        "Brand" -> ToneVariant.Brand
+        "Success", "Positive" -> ToneVariant.Success
+        "Warning" -> ToneVariant.Warning
+        "Critical", "Danger", "Negative" -> ToneVariant.Critical
+        "Info" -> ToneVariant.Info
+        else ->
+            throw FuaranDecodeException(
+                FuaranDecodeException.UNKNOWN_DU_CASE,
+                path,
+                "unrecognised BadgeVariant '$raw'; expected one of Neutral, Brand, Success, Warning, Critical, Info",
+            )
     }
 
-private fun buttonVariantOf(raw: String, path: String): ButtonVariant =
+private fun legacyButtonVariantOf(raw: String, path: String): Pair<ToneVariant, Appearance> =
     when (raw) {
-        // The web/design-system prior: "danger" is the near-universal name for the
-        // destructive button, and it is what models emit.
-        "Danger" -> ButtonVariant.Destructive
-        else -> enumOf<ButtonVariant>(raw, path)
+        "Primary" -> ToneVariant.Brand to Appearance.Solid
+        "Secondary" -> ToneVariant.Default to Appearance.Outline
+        "Tertiary" -> ToneVariant.Brand to Appearance.Plain
+        "Destructive", "Danger" -> ToneVariant.Critical to Appearance.Solid
+        else ->
+            throw FuaranDecodeException(
+                FuaranDecodeException.UNKNOWN_DU_CASE,
+                path,
+                "unrecognised ButtonVariant '$raw'; expected one of Primary, Secondary, Tertiary, Destructive",
+            )
     }
 
-private fun headingVariantOf(raw: String, path: String): HeadingVariant =
+private fun legacyHeadingVariantOf(raw: String, path: String): String? =
     when (raw) {
-        "Default" -> HeadingVariant.Standard
-        else -> enumOf<HeadingVariant>(raw, path)
+        "Standard", "Default" -> null
+        "Eyebrow" -> "Eyebrow"
+        "Caption" -> "Caption"
+        "Lead" -> "Lede"
+        else ->
+            throw FuaranDecodeException(
+                FuaranDecodeException.UNKNOWN_DU_CASE,
+                path,
+                "unrecognised HeadingVariant '$raw'; expected one of Standard, Eyebrow, Caption, Lead",
+            )
     }
 
 /** The CSS flex-direction prior: a row lays out horizontally, a column vertically. */
@@ -502,7 +526,105 @@ private fun decodeStyle(value: JsonValue, path: String): SemanticStyle {
         // read must not be rendered in the opposite one in silence.
         direction = o.optStr("direction", path)?.let { enumOf<TextDirection>(it, "$path.direction") }
             ?: TextDirection.auto,
+        appearance = o.optStr("appearance", path)?.let { enumOf<Appearance>(it, "$path.appearance") }
+            ?: Appearance.Auto,
+        surface = o.optStr("surface", path)?.let { enumOf<SurfaceRole>(it, "$path.surface") }
+            ?: SurfaceRole.Auto,
     )
+}
+
+private fun liftLegacyNodeStyle(kindValue: JsonValue, explicit: SemanticStyle?): SemanticStyle? {
+    val k = kindValue as? JsonObject ?: return explicit
+    val tag = (k["\$type"] as? JsonString)?.value ?: return explicit
+    var style = explicit ?: SemanticStyle()
+    var modified = explicit != null
+    fun liftTone(t: ToneVariant) {
+        if (style.tone == ToneVariant.Default && t != ToneVariant.Default) {
+            style = style.copy(tone = t)
+            modified = true
+        }
+    }
+    fun liftAppearance(a: Appearance) {
+        if (style.appearance == Appearance.Auto && a != Appearance.Auto) {
+            style = style.copy(appearance = a)
+            modified = true
+        }
+    }
+    when (tag) {
+        "Box" -> {
+            if ((k["role"] as? JsonString)?.value == "Card") {
+                if (style.surface == SurfaceRole.Auto) {
+                    style = style.copy(surface = SurfaceRole.Region)
+                    modified = true
+                }
+                if (style.appearance == Appearance.Auto) {
+                    style = style.copy(appearance = Appearance.Outline)
+                    modified = true
+                }
+            }
+        }
+        "Badge" -> {
+            val raw = (k["variant"] as? JsonString)?.value
+            if (raw != null) liftTone(legacyBadgeVariantOf(raw, "$.kind.variant"))
+        }
+        "Button" -> {
+            val raw = (k["variant"] as? JsonString)?.value
+            if (raw != null) {
+                val (t, a) = legacyButtonVariantOf(raw, "$.kind.variant")
+                liftTone(t)
+                liftAppearance(a)
+            }
+        }
+        "Heading" -> {
+            val raw = (k["variant"] as? JsonString)?.value
+            if (raw != null) {
+                val r = legacyHeadingVariantOf(raw, "$.kind.variant")
+                if ((style.role == null || style.role == "None") && r != null) {
+                    style = style.copy(role = r)
+                    modified = true
+                }
+            }
+        }
+        "Callout", "Progress", "Toast", "Icon" -> {
+            val raw = (k["tone"] as? JsonString)?.value
+            if (raw != null) liftTone(toneVariantOf(raw, "$.kind.tone"))
+        }
+        "Metric" -> {
+            (k["tone"] as? JsonString)?.value?.let { liftTone(toneVariantOf(it, "$.kind.tone")) }
+            (k["weight"] as? JsonString)?.value?.let {
+                val w = enumOf<StyleWeight>(it, "$.kind.weight")
+                if (style.weight == StyleWeight.Standard && w != StyleWeight.Standard) {
+                    style = style.copy(weight = w)
+                    modified = true
+                }
+            }
+            k["emphasis"]?.let {
+                val e = decodeEmphasisEnum(it, "$.kind.emphasis")
+                if (style.emphasis == Emphasis.Normal && e != Emphasis.Normal) {
+                    style = style.copy(emphasis = e)
+                    modified = true
+                }
+            }
+        }
+        "Fact" -> {
+            (k["tone"] as? JsonString)?.value?.let { liftTone(toneVariantOf(it, "$.kind.tone")) }
+            k["emphasis"]?.let {
+                if (decodeEmphasisFlag(it, "$.kind.emphasis") && style.emphasis == Emphasis.Normal) {
+                    style = style.copy(emphasis = Emphasis.Loud)
+                    modified = true
+                }
+            }
+        }
+        "LabelValueRow" -> {
+            k["emphasis"]?.let {
+                if (decodeEmphasisFlag(it, "$.kind.emphasis") && style.emphasis == Emphasis.Normal) {
+                    style = style.copy(emphasis = Emphasis.Loud)
+                    modified = true
+                }
+            }
+        }
+    }
+    return if (modified) style else null
 }
 
 private fun decodeState(value: JsonValue, path: String): StateBehaviour {
@@ -608,17 +730,67 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
             )
     return when (tag) {
         // Layout
-        NodeKindTag.Box ->
-            Box(
-                children = decodeNodeList(o.req("children", path), "$path.children"),
-                layout = decodeBoxLayout(o.req("layout", path), "$path.layout"),
-                role = enumOf<BoxRole>(o.req("role", path).str("$path.role"), "$path.role"),
-                // Field alias: title → heading (the universal card/modal prior).
-                heading = o.getAliased("heading", "title")?.let { decodeTextSource(it, "$path.heading") },
-                // Phase 1473 — the print-break pair, omitted at `false` and never
-                // truthiness-coerced.
-                breakBefore = o.optBool("breakBefore", path) ?: false,
-                keepTogether = o.optBool("keepTogether", path) ?: false,
+        NodeKindTag.Box -> {
+            val rawRole = o.optStr("role", path)
+            val role =
+                when (rawRole) {
+                    null -> BoxRole.Group
+                    "Card", "Dashboard", "Separator" -> BoxRole.Section
+                    else -> enumOf<BoxRole>(rawRole, "$path.role")
+                }
+            val children = decodeNodeList(o.req("children", path), "$path.children")
+            val layout = decodeBoxLayout(o.req("layout", path), "$path.layout")
+            val heading = o.getAliased("heading", "title")?.let { decodeTextSource(it, "$path.heading") }
+            val breakBefore = o.optBool("breakBefore", path) ?: false
+            val keepTogether = o.optBool("keepTogether", path) ?: false
+            val themeScope = o["themeScope"]?.let { decodeThemeScope(it, "$path.themeScope") }
+            val keyBindings = o["keyBindings"]?.let { decodeKeyBindings(it, "$path.keyBindings") } ?: emptyList()
+            when (rawRole) {
+                "Separator" -> {
+                    if (children.isNotEmpty()) {
+                        throw FuaranDecodeException(
+                            FuaranDecodeException.WRONG_TYPE,
+                            "$path.children",
+                            "expected empty children list when lowering legacy BoxRole.Separator to NodeKind.Divider",
+                        )
+                    }
+                    val orientation =
+                        if (layout is FlexLayout && layout.direction == Orientation.Vertical) {
+                            Orientation.Vertical
+                        } else {
+                            Orientation.Horizontal
+                        }
+                    Divider(label = heading, orientation = orientation)
+                }
+                "Dashboard" ->
+                    Box(
+                        children = children,
+                        layout = AutoLayout,
+                        role = BoxRole.Section,
+                        heading = heading,
+                        breakBefore = breakBefore,
+                        keepTogether = keepTogether,
+                        themeScope = themeScope,
+                        keyBindings = keyBindings,
+                    )
+                else ->
+                    Box(
+                        children = children,
+                        layout = layout,
+                        role = role,
+                        heading = heading,
+                        breakBefore = breakBefore,
+                        keepTogether = keepTogether,
+                        themeScope = themeScope,
+                        keyBindings = keyBindings,
+                    )
+            }
+        }
+        NodeKindTag.Divider ->
+            Divider(
+                label = o.getAliased("label", "title")?.let { decodeTextSource(it, "$path.label") },
+                orientation = o.optStr("orientation", path)?.let { orientationOf(it, "$path.orientation") }
+                    ?: Orientation.Horizontal,
             )
         NodeKindTag.SplitPanel ->
             SplitPanel(
@@ -690,6 +862,7 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 orientation = enumOf<ScrollOrientation>(o.req("orientation", path).str("$path.orientation"), "$path.orientation"),
                 maxHeight = o.optInt("maxHeight", path),
                 maxWidth = o.optInt("maxWidth", path),
+                followEnd = o.optBool("followEnd", path) ?: false,
             )
         NodeKindTag.Mount ->
             Mount(
@@ -705,7 +878,7 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
             // refusal below is what makes a Switch carrying NEITHER a decode error rather than a
             // node that silently always renders its default.
             val stateKey = o.optStr("stateKey", path)
-            val on = o["on"]?.let { decodeBinding(it, "$path.on") }
+            val on = o["on"]?.let { decodeBindingString(it, "$path.on") }
             if (stateKey == null && on == null) {
                 throw FuaranDecodeException(
                     FuaranDecodeException.MISSING_FIELD,
@@ -769,15 +942,23 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
             )
         }
         // Display
-        NodeKindTag.Heading ->
+        NodeKindTag.Heading -> {
+            o.optStr("variant", path)?.let { legacyHeadingVariantOf(it, "$path.variant") }
             Heading(
                 level = o.req("level", path).int("$path.level"),
                 text = decodeTextSource(o.req("text", path), "$path.text"),
-                // Phase 2300 — omitted at its declared default `Standard`.
-                variant = o.optStr("variant", path)?.let { headingVariantOf(it, "$path.variant") } ?: HeadingVariant.Standard,
             )
-        NodeKindTag.Markdown -> Markdown(text = decodeTextSource(o.req("text", path), "$path.text"))
-        NodeKindTag.Metric ->
+        }
+        NodeKindTag.Text -> Text(text = decodeTextSource(o.req("text", path), "$path.text"))
+        NodeKindTag.Markdown ->
+            Markdown(
+                text = decodeTextSource(o.req("text", path), "$path.text"),
+                citations = decodeMarkdownCitations(o["citations"], "$path.citations"),
+            )
+        NodeKindTag.Metric -> {
+            o["emphasis"]?.let { decodeEmphasisEnum(it, "$path.emphasis") }
+            o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") }
+            o.optStr("weight", path)?.let { enumOf<StyleWeight>(it, "$path.weight") }
             Metric(
                 label = decodeTextSource(o.req("label", path), "$path.label"),
                 // 0.2.0 rename law — scalar displayed value ⇒ `value` (`data` alias kept;
@@ -785,9 +966,6 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 value = decodeBindingFloat(o.reqAliased("value", path, "data"), "$path.value"),
                 // 0.2.x — stylistic fields omitted-when-default.
                 format = o["format"]?.let { decodeValueFormat(it, "$path.format") } ?: NoValueFormat,
-                emphasis = o["emphasis"]?.let { decodeEmphasisEnum(it, "$path.emphasis") } ?: Emphasis.Normal,
-                tone = o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") } ?: ToneVariant.Default,
-                weight = o.optStr("weight", path)?.let { enumOf<StyleWeight>(it, "$path.weight") } ?: StyleWeight.Standard,
                 icon = o.optStr("icon", path),
                 subtext = o["subtext"]?.let { decodeTextSource(it, "$path.subtext") },
                 trend = o["trend"]?.let { decodeBindingFloat(it, "$path.trend") },
@@ -800,64 +978,71 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 trendPolarity =
                     o.optStr("trendPolarity", path)?.let { enumOf<TrendPolarity>(it, "$path.trendPolarity") }
                         ?: TrendPolarity.HigherIsBetter,
+                comparisons = o["comparisons"]?.array("$path.comparisons")?.mapIndexed { i, v ->
+                    decodeMetricComparison(v, "$path.comparisons[$i]")
+                } ?: emptyList(),
             )
-        NodeKindTag.Badge ->
-            Badge(
-                label = decodeTextSource(o.req("label", path), "$path.label"),
-                // Phase 2300 — omitted at its declared default `Neutral`.
-                variant = o.optStr("variant", path)?.let { badgeVariantOf(it, "$path.variant") } ?: BadgeVariant.Neutral,
-            )
+        }
+        NodeKindTag.Badge -> {
+            o.optStr("variant", path)?.let { legacyBadgeVariantOf(it, "$path.variant") }
+            Badge(label = decodeTextSource(o.req("label", path), "$path.label"))
+        }
         // Field alias: data → source (the chart-library prior).
         // 5 + Phase 1099 — a typed float SEQUENCE slot, so the elements are typed too.
         NodeKindTag.Sparkline -> Sparkline(source = decodeBindingFloatSeq(o.reqAliased("source", path, "data"), "$path.source"))
-        NodeKindTag.Callout ->
+        NodeKindTag.Callout -> {
+            o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") }
             Callout(
                 body = decodeTextSource(o.req("body", path), "$path.body"),
                 // 0.2.0 — omitted-when-false; heading is optional.
                 dismissable = o.optBool("dismissable", path) ?: false,
-                tone = o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") } ?: ToneVariant.Default,
                 // Field alias: title → heading (the universal card/modal prior).
                 heading = o.getAliased("heading", "title")?.let { decodeTextSource(it, "$path.heading") },
                 icon = o.optStr("icon", path),
             )
-        NodeKindTag.Progress ->
+        }
+        NodeKindTag.Progress -> {
+            o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") }
             Progress(
                 fraction = decodeBindingFloat(o.req("fraction", path), "$path.fraction"),
                 // 0.2.0 — omitted-when-false; label is optional; `caveat` added.
                 indeterminate = o.optBool("indeterminate", path) ?: false,
-                tone = o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") } ?: ToneVariant.Default,
                 label = o["label"]?.let { decodeTextSource(it, "$path.label") },
                 caveat = o["caveat"]?.let { decodeTextSource(it, "$path.caveat") },
             )
+        }
         // 21.9 — `rows` is a count the renderer EXPANDS, so the slot's own bound is read here
         // (after 7.1's integer rule, never instead of it). See [decodeSkeletonRows].
         NodeKindTag.Skeleton -> Skeleton(rows = decodeSkeletonRows(o.req("rows", path), "$path.rows"))
-        NodeKindTag.LabelValueRow ->
+        NodeKindTag.LabelValueRow -> {
+            o["emphasis"]?.let { decodeEmphasisFlag(it, "$path.emphasis") }
             LabelValueRow(
                 label = decodeTextSource(o.req("label", path), "$path.label"),
                 // 0.2.0 rename law — scalar displayed value ⇒ `value` (`data` alias kept).
                 value = decodeBindingFloat(o.reqAliased("value", path, "data"), "$path.value"),
                 format = o["format"]?.let { decodeValueFormat(it, "$path.format") } ?: NoValueFormat,
-                // The behavioural bool; 0.2.2 — omitted-when-false.
-                emphasis = o["emphasis"]?.let { decodeEmphasisFlag(it, "$path.emphasis") } ?: false,
                 help = o["help"]?.let { decodeTextSource(it, "$path.help") },
             )
-        NodeKindTag.Fact ->
+        }
+        NodeKindTag.Fact -> {
+            o["emphasis"]?.let { decodeEmphasisFlag(it, "$path.emphasis") }
+            o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") }
             Fact(
                 label = decodeTextSource(o.req("label", path), "$path.label"),
                 value = decodeTextSource(o.req("value", path), "$path.value"),
-                emphasis = o["emphasis"]?.let { decodeEmphasisFlag(it, "$path.emphasis") } ?: false,
-                tone = o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") } ?: ToneVariant.Default,
                 help = o["help"]?.let { decodeTextSource(it, "$path.help") },
                 icon = o.optStr("icon", path),
+                reference = o.optStr("reference", path),
             )
-        NodeKindTag.Icon ->
+        }
+        NodeKindTag.Icon -> {
+            o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") }
             Icon(
                 icon = o.req("icon", path).str("$path.icon"),
                 label = o.optStr("label", path),
                 size = o.optStr("size", path)?.let { enumOf<IconSize>(it, "$path.size") } ?: IconSize.Medium,
-                tone = o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") } ?: ToneVariant.Default,
             )
+        }
         NodeKindTag.Link ->
             Link(
                 href = decodeBindingString(o.req("href", path), "$path.href"),
@@ -920,26 +1105,46 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
             )
         // 3.6.8 (Phase 1111). `title` is required — a browsing context has no decorative case —
         // and the permission list omits at EMPTY, which means total denial.
-        NodeKindTag.Embed ->
+        NodeKindTag.Embed -> {
+            val src = o["src"]?.let { decodeBindingString(it, "$path.src") }
+            val srcDoc = o.optStr("srcDoc", path)
+            val title = decodeTextSource(o.req("title", path), "$path.title")
+            val aspectRatio =
+                o.optStr("aspectRatio", path)?.let { enumOf<ImageAspect>(it, "$path.aspectRatio") }
+                    ?: ImageAspect.Natural
+            val permissions =
+                o["permissions"]?.array("$path.permissions")?.mapIndexed { i, v ->
+                    enumOf<EmbedPermission>(v.str("$path.permissions[$i]"), "$path.permissions[$i]")
+                } ?: emptyList()
+            if (src != null && srcDoc != null) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.srcDoc",
+                    "absent srcDoc when src is set (Embed takes exactly one of src or srcDoc)",
+                )
+            }
+            if (src == null && srcDoc == null) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.MISSING_FIELD,
+                    "$path.src",
+                    "required Binding<string> 'src' or inline HTML string 'srcDoc'",
+                )
+            }
+            if (srcDoc != null && srcDoc.codePointCount(0, srcDoc.length) > WireLimits.MAX_STRING_LENGTH) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.LIMIT_EXCEEDED,
+                    "$path.srcDoc",
+                    "Embed.srcDoc exceeds MAX_STRING_LENGTH (${WireLimits.MAX_STRING_LENGTH} code points)",
+                )
+            }
             Embed(
-                src = decodeBindingString(o.req("src", path), "$path.src"),
-                title = decodeTextSource(o.req("title", path), "$path.title"),
-                // REUSES ImageAspect: pure layout ratios, bare strings on the wire, so the type
-                // name reaches no document and a parallel enum would be two sets to keep in step.
-                aspectRatio =
-                    o.optStr("aspectRatio", path)?.let { enumOf<ImageAspect>(it, "$path.aspectRatio") }
-                        ?: ImageAspect.Natural,
-                // A BARE enum per element, so the refusal reports at the ELEMENT's own path with
-                // no `.$type` suffix. Both refusals are load-bearing and neither may become a
-                // silent drop: a bare `true` cannot be read as a granted permission (a host would
-                // have to invent WHICH one it names), and dropping an unrecognised token would
-                // turn a document asking for something this vocabulary cannot name into one
-                // asking for LESS — which reads as success.
-                permissions =
-                    o["permissions"]?.array("$path.permissions")?.mapIndexed { i, v ->
-                        enumOf<EmbedPermission>(v.str("$path.permissions[$i]"), "$path.permissions[$i]")
-                    } ?: emptyList(),
+                src = src,
+                title = title,
+                aspectRatio = aspectRatio,
+                permissions = permissions,
+                srcDoc = srcDoc,
             )
+        }
         // 3.6.12 (Phase 1120) — the format's first self-referential shape. `onSelect` is a
         // closure and is dropped, as every other handler slot in this projection is.
         NodeKindTag.Tree ->
@@ -957,14 +1162,15 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 // Phase 2300 — omitted at its declared default `false`.
                 ordered = o.optBool("ordered", path) ?: false,
             )
-        NodeKindTag.Toast ->
+        NodeKindTag.Toast -> {
+            o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") }
             Toast(
                 message = decodeTextSource(o.req("message", path), "$path.message"),
                 open = decodeBindingBool(o.req("open", path), "$path.open"),
-                tone = o.optStr("tone", path)?.let { toneVariantOf(it, "$path.tone") } ?: ToneVariant.Default,
                 // 0.2.0 — omitted-when-TRUE (the one inverted default).
                 dismissable = o.optBool("dismissable", path) ?: true,
             )
+        }
         NodeKindTag.CodeBlock ->
             CodeBlock(
                 code = o.req("code", path).str("$path.code"),
@@ -980,14 +1186,25 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 display = enumOf<MathDisplay>(o.req("display", path).str("$path.display"), "$path.display"),
                 source = o.req("source", path).str("$path.source"),
             )
-        NodeKindTag.Drawing ->
+        NodeKindTag.Drawing -> {
+            val shapes = o.req("shapes", path).array("$path.shapes").mapIndexed { i, v -> decodeShape(v, "$path.shapes[$i]") }
+            val style = decodeDrawStyle(o.req("style", path), "$path.style")
+            val viewBox = decodeViewBox(o.req("viewBox", path), "$path.viewBox")
+            val title = o["title"]?.let { decodeTextSource(it, "$path.title") }
+            val description = o["description"]?.let { decodeTextSource(it, "$path.description") }
+            val handles = decodeDrawingHandles(o["handles"], "$path.handles")
+            val manipulation = o["manipulation"]?.let { decodeDrawingManipulation(it, "$path.manipulation") }
+            checkDrawingCrossSlot(path, handles, manipulation)
             Drawing(
-                shapes = o.req("shapes", path).array("$path.shapes").mapIndexed { i, v -> decodeShape(v, "$path.shapes[$i]") },
-                style = o["style"]?.let { decodeDrawStyle(it, "$path.style") } ?: DrawStyle(),
-                viewBox = decodeViewBox(o.req("viewBox", path), "$path.viewBox"),
-                title = o["title"]?.let { decodeTextSource(it, "$path.title") },
-                description = o["description"]?.let { decodeTextSource(it, "$path.description") },
+                shapes = shapes,
+                style = style,
+                viewBox = viewBox,
+                title = title,
+                description = description,
+                handles = handles,
+                manipulation = manipulation,
             )
+        }
         // Input
         NodeKindTag.Form ->
             Form(
@@ -996,15 +1213,16 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 submitLabel = decodeTextSource(o.req("submitLabel", path), "$path.submitLabel"),
                 disabled = o["disabled"]?.let { decodeBindingBool(it, "$path.disabled") },
             )
-        NodeKindTag.Button ->
+        NodeKindTag.Button -> {
+            o.optStr("variant", path)?.let { legacyButtonVariantOf(it, "$path.variant") }
             Button(
                 label = decodeTextSource(o.req("label", path), "$path.label"),
                 onClick = decodeAction(o.req("onClick", path), "$path.onClick"),
-                // Phase 2300 — omitted at its declared default `Secondary`.
-                variant = o.optStr("variant", path)?.let { buttonVariantOf(it, "$path.variant") } ?: ButtonVariant.Secondary,
                 disabled = o["disabled"]?.let { decodeBindingBool(it, "$path.disabled") },
                 icon = o.optStr("icon", path),
+                affordance = o["affordance"]?.let { decodeAffordance(it, "$path.affordance", set = false) },
             )
+        }
         NodeKindTag.FileUpload -> {
             // Phase 1117 — the empty string is a name no host registers, so a document carrying it
             // describes an upload that can never stream. Refused rather than read as absence: that
@@ -1062,12 +1280,6 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
             // Field aliases: options → source (the HTML `<select>` prior), data → source.
             val source = decodeBinding(o.reqAliased("source", path, "options", "data"), "$path.source")
             val multiple = o.optBool("multiple", path) ?: false
-            // Phase 1962 (3.2) — single-select carries `value`, multi-select carries `values` and
-            // NO `value`. A single-select without `value` is refused (the IDL row reads optional
-            // because the relation is between two siblings). A `value` on a multi-select (the
-            // empty-Static placeholder older emitters wrote, or a real binding) is decoded — so a
-            // malformed one still refuses like any malformed binding — and then DROPPED: a lenient
-            // accept, normalised to absent, since no multi-select reads it.
             val value =
                 if (multiple) {
                     o["value"]?.let { raw ->
@@ -1077,6 +1289,12 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 } else {
                     decodeBinding(o.req("value", path), "$path.value")
                 }
+            val groups =
+                o["groups"]?.array("$path.groups")?.mapIndexed { i, v ->
+                    decodeSelectOptionGroup(v, "$path.groups[$i]")
+                } ?: emptyList()
+            checkSelectGroups(path, source, groups)
+            val affordance = o["affordance"]?.let { decodeAffordance(it, "$path.affordance", set = true) }
             Select(
                 label = label,
                 source = source,
@@ -1085,6 +1303,8 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 values = o["values"]?.let { decodeBinding(it, "$path.values") },
                 placeholder = o["placeholder"]?.let { decodeTextSource(it, "$path.placeholder") },
                 disabled = o["disabled"]?.let { decodeBindingBool(it, "$path.disabled") },
+                groups = groups,
+                affordance = affordance,
             )
         }
         NodeKindTag.Filters ->
@@ -1103,6 +1323,9 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                     "onEdit" to "editStateKey",
                     "behaviour" to "the sibling behaviour fields; grid behaviour is not a nested record",
                     "behavior" to "the sibling behaviour fields; grid behaviour is not a nested record",
+                    "export" to "exportable — the grid's export affordance is a boolean named exportable",
+                    "exportable_csv" to "exportable — the format is the renderer's, not the document's; the flag names the affordance only",
+                    "downloadable" to "exportable — the grid's export affordance is a boolean named exportable",
                 ),
             )
             DataGrid(
@@ -1138,6 +1361,7 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 reorderable = o.optBool("reorderable", path) ?: false,
                 windowStateKey = o.optStr("windowStateKey", path),
                 rowTotal = o["rowTotal"]?.let { decodeBindingInt(it, "$path.rowTotal") },
+                editOpKey = o.optStr("editOpKey", path),
             )
         }
         NodeKindTag.Chart ->
@@ -1162,6 +1386,12 @@ private fun decodeNodeKind(value: JsonValue, path: String): NodeKind {
                 legendPosition = o.optStr("legendPosition", path)?.let { enumOf<ChartLegendPosition>(it, "$path.legendPosition") },
                 dataLabels = o.optStr("dataLabels", path)?.let { enumOf<ChartDataLabels>(it, "$path.dataLabels") },
                 xScale = o.optStr("xScale", path)?.let { enumOf<ChartXScale>(it, "$path.xScale") },
+                scale = o["scale"]?.let { decodeChartScale(it, "$path.scale") },
+                withheldField = o.optStr("withheldField", path),
+                interval = o["interval"]?.let { decodeChartInterval(it, "$path.interval") },
+                sizeField = o.optStr("sizeField", path),
+                sortBy = o["sortBy"]?.let { decodeChartSort(it, "$path.sortBy") },
+                pathField = o.optStr("pathField", path),
             )
         NodeKindTag.Map ->
             MapNode(
@@ -1362,19 +1592,21 @@ private fun decodeBindingFloatSeq(value: JsonValue, path: String): Binding {
 }
 
 private fun decodeBinding(value: JsonValue, path: String): Binding {
-    // Lenient shape coercion (§3.6, mirrored from the reference core): a bare array or
-    // scalar where a Binding is expected reads as `Static` with that value — unambiguous,
-    // since every Binding case is a `$type`-discriminated object. Objects stay strict.
-    when (value) {
-        is JsonArray, is JsonString, is JsonNumber, is JsonBool -> return StaticBinding(value)
-        else -> {}
-    }
-    val o = value.obj(path)
-    val t = o.discriminator(path)
-    // Lenient: the `TextSource.Bound` wrapper transferred to a bare-Binding slot — one payload field,
-    // so the unwrap is one-to-one (decode-only). Not a Binding case, so it is resolved before the lookup.
-    if (t == "Bound") return decodeBinding(o.req("binding", path), "$path.binding")
-    return when (tagOf<BindingTag>(t, path, "Binding")) {
+    NodeWalk.enterBinding(path)
+    try {
+        // Lenient shape coercion (§3.6, mirrored from the reference core): a bare array or
+        // scalar where a Binding is expected reads as `Static` with that value — unambiguous,
+        // since every Binding case is a `$type`-discriminated object. Objects stay strict.
+        when (value) {
+            is JsonArray, is JsonString, is JsonNumber, is JsonBool -> return StaticBinding(value)
+            else -> {}
+        }
+        val o = value.obj(path)
+        val t = o.discriminator(path)
+        // Lenient: the `TextSource.Bound` wrapper transferred to a bare-Binding slot — one payload field,
+        // so the unwrap is one-to-one (decode-only). Not a Binding case, so it is resolved before the lookup.
+        if (t == "Bound") return decodeBinding(o.req("binding", path), "$path.binding")
+        return when (tagOf<BindingTag>(t, path, "Binding")) {
         // Phase 677 — absence is structural: a MISSING `value` means the binding
         // carries none, and the legacy `"value": null` spelling normalises to the
         // same thing (§16 shorthand), so the two cannot disagree.
@@ -1516,6 +1748,9 @@ private fun decodeBinding(value: JsonValue, path: String): Binding {
             ExprBinding(expr = expr, params = params)
         }
         BindingTag.Invoke -> InvokeBinding(o.req("capabilityId", path).str("$path.capabilityId"), decodeInvokeArgs(o, path))
+        }
+    } finally {
+        NodeWalk.exitBinding()
     }
 }
 
@@ -1611,7 +1846,7 @@ private fun checkColumnTypes(table: JsonObject, path: String) {
                     COLUMN_TYPE_DIGITS.joinToString(", ") { it.first },
             )
         }
-        val digits = known.second ?: continue
+        val digits = known.second
         val column = columns?.get(name) ?: continue
         val (values, validity) =
             when (column) {
@@ -1619,6 +1854,23 @@ private fun checkColumnTypes(table: JsonObject, path: String) {
                 is JsonObject -> ((column["values"] as? JsonArray)?.items ?: continue) to (column["validity"] as? JsonArray)?.items
                 else -> continue
             }
+        if (digits == null) {
+            if (tag == "int") {
+                values.forEachIndexed { i, cell ->
+                    if ((validity?.getOrNull(i) as? JsonBool)?.value != false) {
+                        val n = (cell as? JsonNumber)?.toDouble()
+                        if (n == null || !n.isFinite() || n != kotlin.math.truncate(n) || n < -2147483648.0 || n > 2147483647.0) {
+                            throw FuaranDecodeException(
+                                FuaranDecodeException.WRONG_TYPE,
+                                path,
+                                "column '$name': an int column holds signed 32-bit integers",
+                            )
+                        }
+                    }
+                }
+            }
+            continue
+        }
         values.forEachIndexed { i, cell ->
             if ((validity?.getOrNull(i) as? JsonBool)?.value != false) {
                 instantDefect(tag, digits, cell)?.let {
@@ -1855,6 +2107,15 @@ private fun decodeAction(value: JsonValue, path: String): Action {
                 encoding = enumOf<FileReadEncoding>(o.req("encoding", path).str("$path.encoding"), "$path.encoding"),
             )
         ActionTag.Invoke -> InvokeAction(o.req("capabilityId", path).str("$path.capabilityId"), decodeInvokeArgs(o, path))
+        ActionTag.Choose ->
+            ChooseAction(
+                condition = decodeBindingBool(o.req("condition", path), "$path.condition"),
+                whenTrue = decodeAction(o.req("whenTrue", path), "$path.whenTrue"),
+                whenFalse = o["whenFalse"]?.let { decodeAction(it, "$path.whenFalse") },
+                exit = o["exit"]?.let { decodeBindingBool(it, "$path.exit") },
+            )
+        ActionTag.Require ->
+            RequireAction(condition = decodeBindingBool(o.req("condition", path), "$path.condition"))
     }
 }
 
@@ -1932,9 +2193,22 @@ private fun decodeValueFormat(value: JsonValue, path: String): ValueFormat {
     val t = o.discriminator(path)
     return when (tagOf<ValueFormatTag>(if (t == "Date") "DateTime" else t, path, "ValueFormat")) {
         ValueFormatTag.None -> NoValueFormat
-        ValueFormatTag.Number -> NumberValueFormat(o.optInt("decimals", path))
-        ValueFormatTag.Currency -> CurrencyValueFormat(o.req("code", path).str("$path.code"))
-        ValueFormatTag.Percent -> PercentValueFormat(o.optInt("decimals", path))
+        ValueFormatTag.Number ->
+            NumberValueFormat(
+                decimals = o.optInt("decimals", path),
+                locale = o["locale"]?.let { decodeLocaleSource(it, "$path.locale") },
+            )
+        ValueFormatTag.Currency ->
+            CurrencyValueFormat(
+                code = o.req("code", path).str("$path.code"),
+                decimals = o.optInt("decimals", path),
+                locale = o["locale"]?.let { decodeLocaleSource(it, "$path.locale") },
+            )
+        ValueFormatTag.Percent ->
+            PercentValueFormat(
+                decimals = o.optInt("decimals", path),
+                locale = o["locale"]?.let { decodeLocaleSource(it, "$path.locale") },
+            )
         ValueFormatTag.SignificantDigits -> SignificantDigitsValueFormat(o.req("digits", path).int("$path.digits"))
         // Phase 1811 — `DateTime` is canonical; `Date` (the pre-rename spelling) is its section-16
         // lenient alias, decoded to the same value.
@@ -1954,7 +2228,11 @@ private fun decodeNumberFormat(value: JsonValue, path: String): NumberFormat {
     val t = o.discriminator(path)
     return when (tagOf<NumberFormatTag>(if (t == "Date") "DateTime" else t, path, "NumberFormat")) {
         NumberFormatTag.Number -> NumberNumberFormat(o.optInt("decimals", path))
-        NumberFormatTag.Currency -> CurrencyNumberFormat(o.req("isoCode", path).str("$path.isoCode"))
+        NumberFormatTag.Currency ->
+            CurrencyNumberFormat(
+                isoCode = o.req("isoCode", path).str("$path.isoCode"),
+                decimals = o.optInt("decimals", path),
+            )
         NumberFormatTag.Percent -> PercentNumberFormat(o.optInt("decimals", path))
         // Phase 1811 — `DateTime` is canonical; `Date` is its section-16 lenient alias. Phase 1810 —
         // both style slots are optional; neither present is the validator's subject, not a shape error.
@@ -2085,6 +2363,7 @@ private fun decodeFormField(value: JsonValue, path: String): FormField {
         required = o.optBool("required", path) ?: false,
         help = o["help"]?.let { decodeTextSource(it, "$path.help") },
         rule = o["rule"]?.let { decodeFieldRule(it, "$path.rule") },
+        affordance = o["affordance"]?.let { decodeAffordance(it, "$path.affordance", set = true) },
     )
 }
 
@@ -2285,6 +2564,67 @@ private fun decodeFormFieldKind(value: JsonValue, path: String, autoBind: Contro
                 )
             }
             ColorField(value = v)
+        }
+        FormFieldKindTag.Slider -> {
+            val min = o.req("min", path).double("$path.min")
+            if (!min.isFinite()) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.min",
+                    "expected a finite slider minimum bound",
+                )
+            }
+            val max = o.req("max", path).double("$path.max")
+            if (!max.isFinite()) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.max",
+                    "expected a finite slider maximum bound",
+                )
+            }
+            if (min >= max) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    path,
+                    "slider min ($min) must be strictly less than max ($max)",
+                )
+            }
+            val step = o.optDouble("step", path)
+            if (step != null && (!step.isFinite() || step <= 0.0)) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.step",
+                    "expected a finite strictly-positive slider step (> 0)",
+                )
+            }
+            SliderField(
+                max = max,
+                min = min,
+                step = step,
+                unit = o.optStr("unit", path),
+                value = valueOr(JsonNumber("0"), ::decodeBindingFloat),
+            )
+        }
+        FormFieldKindTag.Curve -> {
+            val method =
+                o.optStr("method", path)?.let { wireEnumOf<CurveMethod>(it, "$path.method") }
+                    ?: CurveMethod.Linear
+            val x = decodeCurveScale(o.req("x", path), "$path.x")
+            val y = decodeCurveScale(o.req("y", path), "$path.y")
+            val seeded =
+                JsonArray(
+                    listOf(
+                        JsonArray(listOf(JsonNumber(x.min.toString()), JsonNumber(y.min.toString()))),
+                        JsonArray(listOf(JsonNumber(x.max.toString()), JsonNumber(y.max.toString()))),
+                    ),
+                )
+            val v = valueOr(seeded) { raw, vp -> decodeCurveKnots(raw, vp) }
+            CurveField(
+                method = method,
+                value = v,
+                x = x,
+                y = y,
+            )
         }
     }
 }
@@ -2500,13 +2840,17 @@ private fun decodeColumnWidth(value: JsonValue, path: String): ColumnWidth {
 
 private fun decodeStaticRows(value: JsonValue, path: String): StaticRows {
     val o = value.obj(path)
+    val rows =
+        o.req("rows", path).array("$path.rows").mapIndexed { i, row ->
+            row.array("$path.rows[$i]").mapIndexed { j, cell -> decodeTextSource(cell, "$path.rows[$i][$j]") }
+        }
+    val citations = decodeTableCitations(o["citations"], "$path.citations", rows)
     return StaticRows(
         headers = o.req("headers", path).array("$path.headers").mapIndexed { i, v -> decodeTextSource(v, "$path.headers[$i]") },
-        rows = o.req("rows", path).array("$path.rows").mapIndexed { i, row ->
-            row.array("$path.rows[$i]").mapIndexed { j, cell -> decodeTextSource(cell, "$path.rows[$i][$j]") }
-        },
+        rows = rows,
         defaultSort = o["defaultSort"]?.let { decodeDefaultSort(it, "$path.defaultSort") },
         sortable = o.optBool("sortable", path),
+        citations = citations,
     )
 }
 
@@ -2649,62 +2993,67 @@ private fun decodeMediaKind(value: JsonValue, path: String): MediaKind {
 }
 
 private fun decodeShape(value: JsonValue, path: String): Shape {
-    val o = value.obj(path)
-    // A missing style defaults to the all-inherited empty style (mirrors the core).
-    val style = o["style"]?.let { decodeDrawStyle(it, "$path.style") } ?: DrawStyle()
-    val t = o.discriminator(path)
-    return when (tagOf<ShapeTag>(t, path, "Shape")) {
-        ShapeTag.Group ->
-            GroupShape(
-                children = o.req("children", path).array("$path.children").mapIndexed { i, v -> decodeShape(v, "$path.children[$i]") },
-                style = style,
-            )
-        ShapeTag.Rectangle ->
-            RectangleShape(
-                x = o.req("x", path).double("$path.x"),
-                y = o.req("y", path).double("$path.y"),
-                width = o.req("width", path).double("$path.width"),
-                height = o.req("height", path).double("$path.height"),
-                style = style,
-                cornerRadius = o.optDouble("cornerRadius", path),
-            )
-        ShapeTag.Line ->
-            LineShape(
-                x1 = o.req("x1", path).double("$path.x1"),
-                y1 = o.req("y1", path).double("$path.y1"),
-                x2 = o.req("x2", path).double("$path.x2"),
-                y2 = o.req("y2", path).double("$path.y2"),
-                style = style,
-            )
-        ShapeTag.Polyline -> PolylineShape(decodePoints(o, path), style)
-        ShapeTag.Polygon -> PolygonShape(decodePoints(o, path), style)
-        ShapeTag.Curve ->
-            CurveShape(
-                commands = o.req("commands", path).array("$path.commands").mapIndexed { i, v -> decodeCurveCommand(v, "$path.commands[$i]") },
-                style = style,
-            )
-        ShapeTag.Circle ->
-            CircleShape(
-                cx = o.req("cx", path).double("$path.cx"),
-                cy = o.req("cy", path).double("$path.cy"),
-                r = o.req("r", path).double("$path.r"),
-                style = style,
-            )
-        ShapeTag.Ellipse ->
-            EllipseShape(
-                cx = o.req("cx", path).double("$path.cx"),
-                cy = o.req("cy", path).double("$path.cy"),
-                rx = o.req("rx", path).double("$path.rx"),
-                ry = o.req("ry", path).double("$path.ry"),
-                style = style,
-            )
-        ShapeTag.Label ->
-            LabelShape(
-                x = o.req("x", path).double("$path.x"),
-                y = o.req("y", path).double("$path.y"),
-                text = decodeTextSource(o.req("text", path), "$path.text"),
-                style = style,
-            )
+    NodeWalk.enterShape(path)
+    try {
+        val o = value.obj(path)
+        // A missing style defaults to the all-inherited empty style (mirrors the core).
+        val style = o["style"]?.let { decodeDrawStyle(it, "$path.style") } ?: DrawStyle()
+        val t = o.discriminator(path)
+        return when (tagOf<ShapeTag>(t, path, "Shape")) {
+            ShapeTag.Group ->
+                GroupShape(
+                    children = o.req("children", path).array("$path.children").mapIndexed { i, v -> decodeShape(v, "$path.children[$i]") },
+                    style = style,
+                )
+            ShapeTag.Rectangle ->
+                RectangleShape(
+                    x = o.req("x", path).double("$path.x"),
+                    y = o.req("y", path).double("$path.y"),
+                    width = o.req("width", path).double("$path.width"),
+                    height = o.req("height", path).double("$path.height"),
+                    style = style,
+                    cornerRadius = o.optDouble("cornerRadius", path),
+                )
+            ShapeTag.Line ->
+                LineShape(
+                    x1 = o.req("x1", path).double("$path.x1"),
+                    y1 = o.req("y1", path).double("$path.y1"),
+                    x2 = o.req("x2", path).double("$path.x2"),
+                    y2 = o.req("y2", path).double("$path.y2"),
+                    style = style,
+                )
+            ShapeTag.Polyline -> PolylineShape(decodePoints(o, path), style)
+            ShapeTag.Polygon -> PolygonShape(decodePoints(o, path), style)
+            ShapeTag.Curve ->
+                CurveShape(
+                    commands = o.req("commands", path).array("$path.commands").mapIndexed { i, v -> decodeCurveCommand(v, "$path.commands[$i]") },
+                    style = style,
+                )
+            ShapeTag.Circle ->
+                CircleShape(
+                    cx = o.req("cx", path).double("$path.cx"),
+                    cy = o.req("cy", path).double("$path.cy"),
+                    r = o.req("r", path).double("$path.r"),
+                    style = style,
+                )
+            ShapeTag.Ellipse ->
+                EllipseShape(
+                    cx = o.req("cx", path).double("$path.cx"),
+                    cy = o.req("cy", path).double("$path.cy"),
+                    rx = o.req("rx", path).double("$path.rx"),
+                    ry = o.req("ry", path).double("$path.ry"),
+                    style = style,
+                )
+            ShapeTag.Label ->
+                LabelShape(
+                    x = o.req("x", path).double("$path.x"),
+                    y = o.req("y", path).double("$path.y"),
+                    text = decodeTextSource(o.req("text", path), "$path.text"),
+                    style = style,
+                )
+        }
+    } finally {
+        NodeWalk.exitShape()
     }
 }
 
@@ -2855,6 +3204,10 @@ private fun refuseNestedConfirm(a: Action, path: String) {
                     "bounded at one question",
             )
         is ChainAction -> a.ops.forEachIndexed { i, inner -> refuseNestedConfirm(inner, "$path.ops[$i]") }
+        is ChooseAction -> {
+            refuseNestedConfirm(a.whenTrue, "$path.whenTrue")
+            a.whenFalse?.let { refuseNestedConfirm(it, "$path.whenFalse") }
+        }
         else -> Unit
     }
 }
@@ -3171,6 +3524,17 @@ private fun decodeChartAnnotation(value: JsonValue, path: String): ChartAnnotati
         }
         ChartAnnotationTag.EventMarker -> EventMarker(decodeChartAnnotationX(o.req("at", path), "$path.at"), label)
         ChartAnnotationTag.RangeBand -> RangeBand(decodeChartAnnotationRange(o.req("range", path), "$path.range"), label)
+        ChartAnnotationTag.ReferenceLineX -> {
+            val v = o.req("value", path).double("$path.value")
+            if (!v.isFinite()) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.value",
+                    "expected a FINITE JSON number — a vertical reference line names a place on the x axis, and NaN / Infinity names none",
+                )
+            }
+            ReferenceLineX(v, label)
+        }
     }
 }
 
@@ -3206,3 +3570,640 @@ private inline fun <reified E : Enum<E>> idlEnumOf(admitted: Set<E>, raw: String
  */
 private val TEMPORAL_FIELD_ALIASES =
     mapOf("Date" to "DateTime", "Time" to "DateTime", "DateRange" to "DateTimeRange", "TimeRange" to "DateTimeRange")
+
+private val CSS_FORBIDDEN_FUNCTIONS =
+    listOf("url(", "expression(", "image-set(", "src(", "cross-fade(")
+
+private fun hasBalancedBrackets(value: String): Boolean {
+    val stack = ArrayDeque<Char>()
+    for (ch in value) {
+        when (ch) {
+            '(' -> stack.addLast(')')
+            '[' -> stack.addLast(']')
+            '{' -> stack.addLast('}')
+            ')', ']', '}' -> if (stack.isEmpty() || stack.removeLast() != ch) return false
+        }
+    }
+    return stack.isEmpty()
+}
+
+private fun isSafeThemeScopeValue(value: String): Boolean {
+    if (value.isBlank()) return false
+    for (ch in value) {
+        if (ch < ' ' || ch == '\u007f' || ch == ';' || ch == '{' || ch == '}' || ch == '\\' || ch == '<' || ch == '>') {
+            return false
+        }
+    }
+    if (value.contains("/*") || !hasBalancedBrackets(value)) return false
+    val squashed = buildString {
+        for (ch in value) {
+            if (!ch.isWhitespace()) append(ch.lowercaseChar())
+        }
+    }
+    return CSS_FORBIDDEN_FUNCTIONS.none { squashed.contains(it) }
+}
+
+private fun isFuaranCustomPropertyName(name: String): Boolean {
+    if (!name.startsWith("--fuaran-")) return false
+    val rest = name.removePrefix("--fuaran-")
+    return rest.isNotEmpty() && rest.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+}
+
+private fun decodeThemeScope(value: JsonValue, path: String): Map<String, String> {
+    val o = value.obj(path)
+    val result = linkedMapOf<String, String>()
+    for ((k, raw) in o.members.entries.sortedBy { it.key }) {
+        val entryPath = "$path.$k"
+        val v = raw.str(entryPath)
+        if (!isFuaranCustomPropertyName(k)) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                entryPath,
+                "themeScope property name must match '^--fuaran-[a-z0-9-]+$'",
+            )
+        }
+        if (v.codePointCount(0, v.length) > WireLimits.MAX_STRING_LENGTH) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.LIMIT_EXCEEDED,
+                entryPath,
+                "themeScope value for '$k' exceeds MAX_STRING_LENGTH (${WireLimits.MAX_STRING_LENGTH} code points)",
+            )
+        }
+        if (!isSafeThemeScopeValue(v)) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                entryPath,
+                "expected a non-empty safe CSS custom property value",
+            )
+        }
+        result[k] = v
+    }
+    return result
+}
+
+private fun decodeKeyBindings(value: JsonValue, path: String): List<KeyBinding> {
+    val items = value.array(path)
+    val seen = mutableSetOf<BoxKey>()
+    return items.mapIndexed { i, v ->
+        val kp = "$path[$i]"
+        val o = v.obj(kp)
+        val key = enumOf<BoxKey>(o.req("key", kp).str("$kp.key"), "$kp.key")
+        if (!seen.add(key)) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                "$kp.key",
+                "duplicate BoxKey '${key.name}' in Box.keyBindings",
+            )
+        }
+        KeyBinding(
+            action = decodeAction(o.req("action", kp), "$kp.action"),
+            key = key,
+        )
+    }
+}
+
+private fun decodeAffordance(value: JsonValue, path: String, set: Boolean): Affordance {
+    val o = value.obj(path)
+    fun slotCount(pattern: String): Int? {
+        val stripped = pattern.replace("{value}", "")
+        if (stripped.contains('{') || stripped.contains('}')) return null
+        return (pattern.length - stripped.length) / "{value}".length
+    }
+    val patterns =
+        o["patterns"]?.array("$path.patterns")?.mapIndexed { i, v ->
+            val p = v.str("$path.patterns[$i]")
+            val want = if (set) 1 else 0
+            if (p.isBlank() || slotCount(p) != want) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.patterns[$i]",
+                    if (set) "expected a set pattern naming exactly one {value} slot" else "expected a click pattern naming no slot",
+                )
+            }
+            p
+        } ?: emptyList()
+    val readPatterns =
+        o["readPatterns"]?.array("$path.readPatterns")?.mapIndexed { i, v ->
+            val p = v.str("$path.readPatterns[$i]")
+            if (p.isBlank() || slotCount(p) != 0) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.readPatterns[$i]",
+                    "expected a read pattern naming no slot",
+                )
+            }
+            p
+        } ?: emptyList()
+    val aliases =
+        o["aliases"]?.array("$path.aliases")?.mapIndexed { i, v ->
+            val ap = "$path.aliases[$i]"
+            val ao = v.obj(ap)
+            AffordanceAlias(
+                alias = ao.req("alias", ap).str("$ap.alias"),
+                value = ao.req("value", ap).str("$ap.value"),
+            )
+        } ?: emptyList()
+    return Affordance(
+        patterns = patterns,
+        readPatterns = readPatterns,
+        aliases = aliases,
+        description = o.optStr("description", path),
+        clearable = o.optBool("clearable", path) ?: false,
+        neverControllable = o.optBool("neverControllable", path) ?: false,
+    )
+}
+
+private fun decodeSelectOptionGroup(value: JsonValue, path: String): SelectOptionGroup {
+    val o = value.obj(path)
+    return SelectOptionGroup(
+        label = o.req("label", path).str("$path.label"),
+        values = o.strList("values", path),
+    )
+}
+
+private fun checkSelectGroups(path: String, source: Binding, groups: List<SelectOptionGroup>) {
+    if (groups.isEmpty()) return
+    val knownValues: Set<String>? =
+        if (source is StaticBinding && source.value is JsonArray) {
+            val extracted = mutableListOf<String>()
+            var hasOpaque = false
+            for (item in source.value.items) {
+                val raw =
+                    when (item) {
+                        is JsonString -> item.value
+                        is JsonObject -> (item["value"] as? JsonString)?.value
+                        else -> null
+                    }
+                if (raw == OPAQUE_SENTINEL) {
+                    hasOpaque = true
+                    break
+                }
+                if (raw != null) extracted.add(raw)
+            }
+            if (hasOpaque) null else extracted.toSet()
+        } else {
+            null
+        }
+    val seen = mutableMapOf<String, Pair<Int, String>>()
+    groups.forEachIndexed { gi, group ->
+        group.values.forEachIndexed { vi, v ->
+            val at = "$path.groups[$gi].values[$vi]"
+            val prior = seen[v]
+            if (prior != null) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    at,
+                    "option value '$v' is already named by group ${prior.first} ('${prior.second}')",
+                )
+            }
+            if (knownValues != null && v !in knownValues) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    at,
+                    "option value '$v' names no option of this Select",
+                )
+            }
+            seen[v] = gi to group.label
+        }
+    }
+}
+
+private fun decodeMarkdownCitations(value: JsonValue?, path: String): List<MarkdownCitation> {
+    if (value == null) return emptyList()
+    val arr = value.array(path)
+    if (arr.isEmpty()) {
+        throw FuaranDecodeException(
+            FuaranDecodeException.WRONG_TYPE,
+            path,
+            "expected a non-empty citation list, or no member at all",
+        )
+    }
+    val seenNames = mutableSetOf<String>()
+    return arr.mapIndexed { i, item ->
+        val cp = "$path[$i]"
+        val o = item.obj(cp)
+        val name = o.req("name", cp).str("$cp.name")
+        val isToken = name.isNotEmpty() && name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+        if (!isToken) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                "$cp.name",
+                "expected a citation name of letters, digits, '-' and '_'",
+            )
+        }
+        if (!seenNames.add(name)) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                "$cp.name",
+                "duplicate citation name '$name'",
+            )
+        }
+        val reference = o.req("reference", cp).str("$cp.reference")
+        val label = o["label"]?.let { decodeTextSource(it, "$cp.label") }
+        MarkdownCitation(label = label, name = name, reference = reference)
+    }
+}
+
+private fun decodeTableCitations(value: JsonValue?, path: String, rows: List<List<TextSource>>): List<TableCitation> {
+    if (value == null) return emptyList()
+    val arr = value.array(path)
+    if (arr.isEmpty()) {
+        throw FuaranDecodeException(
+            FuaranDecodeException.WRONG_TYPE,
+            path,
+            "expected a non-empty citation list, or no member at all",
+        )
+    }
+    val seenCells = mutableSetOf<Pair<Int, Int>>()
+    return arr.mapIndexed { i, item ->
+        val cp = "$path[$i]"
+        val o = item.obj(cp)
+        val row = o.req("row", cp).int("$cp.row")
+        val column = o.req("column", cp).int("$cp.column")
+        val reference = o.req("reference", cp).str("$cp.reference")
+        val label = o["label"]?.let { decodeTextSource(it, "$cp.label") }
+        if (row < 0 || row >= rows.size) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                "$cp.row",
+                "expected a row index this table has",
+            )
+        }
+        if (column < 0 || column >= rows[row].size) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                "$cp.column",
+                "expected a column index the cited row has",
+            )
+        }
+        if (!seenCells.add(row to column)) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                cp,
+                "expected a cell no other citation in this list names",
+            )
+        }
+        TableCitation(column = column, label = label, reference = reference, row = row)
+    }
+}
+
+private fun decodeMetricComparison(value: JsonValue, path: String): MetricComparison {
+    val o = value.obj(path)
+    return MetricComparison(
+        label = decodeTextSource(o.req("label", path), "$path.label"),
+        value = decodeBindingFloat(o.req("value", path), "$path.value"),
+        format = o["format"]?.let { decodeValueFormat(it, "$path.format") } ?: NoValueFormat,
+        polarity = o.optStr("polarity", path)?.let { enumOf<TrendPolarity>(it, "$path.polarity") }
+            ?: TrendPolarity.HigherIsBetter,
+    )
+}
+
+private fun decodeChartScale(value: JsonValue, path: String): ChartScale {
+    val o = value.obj(path)
+    val t = o.discriminator(path)
+    return when (tagOf<ChartScaleTag>(t, path, "ChartScale")) {
+        ChartScaleTag.Sequential -> SequentialChartScale(min = o.optDouble("min", path), max = o.optDouble("max", path))
+        ChartScaleTag.Diverging ->
+            DivergingChartScale(
+                midpoint = o.optDouble("midpoint", path),
+                min = o.optDouble("min", path),
+                max = o.optDouble("max", path),
+            )
+    }
+}
+
+private fun decodeChartInterval(value: JsonValue, path: String): ChartInterval {
+    val o = value.obj(path)
+    return ChartInterval(
+        low = o.req("low", path).str("$path.low"),
+        high = o.req("high", path).str("$path.high"),
+    )
+}
+
+private fun decodeChartSort(value: JsonValue, path: String): ChartSort {
+    val o = value.obj(path)
+    return ChartSort(
+        field = o.req("field", path).str("$path.field"),
+        direction = wireEnumOf<SortDirection>(o.req("direction", path).str("$path.direction"), "$path.direction"),
+    )
+}
+
+private fun decodeRangePair(value: JsonValue, path: String): RangePair {
+    val o = value.obj(path)
+    return RangePair(
+        max = o.req("max", path).double("$path.max"),
+        min = o.req("min", path).double("$path.min"),
+    )
+}
+
+private fun decodeCurveScale(value: JsonValue, path: String): RangePair {
+    val pair = decodeRangePair(value, path)
+    if (!pair.min.isFinite() || !pair.max.isFinite() || pair.min >= pair.max) {
+        throw FuaranDecodeException(
+            FuaranDecodeException.WRONG_TYPE,
+            path,
+            "expected a scale {max, min} with finite ends and min below max",
+        )
+    }
+    return pair
+}
+
+private fun decodeCurveKnots(value: JsonValue, path: String): Binding {
+    val b = decodeBinding(value, path)
+    if (b is StaticBinding) {
+        val items =
+            (b.value as? JsonArray)?.items
+                ?: throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    path,
+                    "expected a knot list (array of [x, y] pairs)",
+                )
+        val knots =
+            items.mapIndexed { k, item ->
+                val pair =
+                    (item as? JsonArray)?.items?.takeIf { it.size == 2 }
+                        ?: throw FuaranDecodeException(
+                            FuaranDecodeException.WRONG_TYPE,
+                            path,
+                            "knot $k is not an [x, y] pair of numbers",
+                        )
+                val x =
+                    try {
+                        pair[0].double(path)
+                    } catch (_: FuaranDecodeException) {
+                        throw FuaranDecodeException(
+                            FuaranDecodeException.WRONG_TYPE,
+                            path,
+                            "knot $k is not an [x, y] pair of numbers",
+                        )
+                    }
+                val y =
+                    try {
+                        pair[1].double(path)
+                    } catch (_: FuaranDecodeException) {
+                        throw FuaranDecodeException(
+                            FuaranDecodeException.WRONG_TYPE,
+                            path,
+                            "knot $k is not an [x, y] pair of numbers",
+                        )
+                    }
+                x to y
+            }
+        if (knots.size < 2) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                path,
+                "${knots.size} knot(s); a curve needs at least two",
+            )
+        }
+        for (k in knots.indices) {
+            val (x, y) = knots[k]
+            if (!x.isFinite() || !y.isFinite()) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    path,
+                    "knot $k is not finite",
+                )
+            }
+            if (k > 0) {
+                val (px, py) = knots[k - 1]
+                if (x <= px) {
+                    throw FuaranDecodeException(
+                        FuaranDecodeException.WRONG_TYPE,
+                        path,
+                        "knot $k's x does not strictly increase on knot ${k - 1}'s",
+                    )
+                }
+                val dx = x - px
+                val dy = y - py
+                if (!dx.isFinite() || !dy.isFinite() || !(dy / dx).isFinite()) {
+                    throw FuaranDecodeException(
+                        FuaranDecodeException.WRONG_TYPE,
+                        path,
+                        "segment from knot ${k - 1} to knot $k overflows",
+                    )
+                }
+            }
+        }
+    }
+    return b
+}
+
+private const val MAX_DRAWING_HANDLES = 64
+
+private fun decodeDrawingAxisBinding(value: JsonValue, path: String, isZoom: Boolean): DrawingAxisBinding {
+    val o = value.obj(path)
+    val stateKey = o.req("stateKey", path).str("$path.stateKey")
+    if (stateKey.isBlank()) {
+        throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.stateKey", "expected a non-empty stateKey string")
+    }
+    if (stateKey.startsWith("host.")) {
+        throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.stateKey", "expected a stateKey outside the host-reserved 'host.' prefix")
+    }
+    val initial = o.optDouble("initial", path)?.also {
+        if (!it.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.initial", "expected a finite JSON number")
+    }
+    val min = o.optDouble("min", path)?.also {
+        if (!it.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.min", "expected a finite JSON number")
+    }
+    val max = o.optDouble("max", path)?.also {
+        if (!it.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.max", "expected a finite JSON number")
+    }
+    val sensitivity = o.optDouble("sensitivity", path)?.also {
+        if (!it.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.sensitivity", "expected a finite JSON number")
+        if (it == 0.0) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.sensitivity", "expected a non-zero sensitivity factor")
+    }
+    val step = o.optDouble("step", path)?.also {
+        if (!it.isFinite() || it <= 0.0) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.step", "expected a finite strictly-positive step (> 0)")
+        }
+    }
+    if (isZoom) {
+        if (min != null && min <= 0.0) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.min", "expected a strictly-positive zoom minimum (> 0)")
+        }
+        if (max != null && max <= 0.0) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.max", "expected a strictly-positive zoom maximum (> 0)")
+        }
+        val effMin = min ?: 0.25
+        val effMax = max ?: 4.0
+        if (effMin > effMax) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, path, "ordered effective zoom bounds (min <= max)")
+        }
+        if (initial != null && (initial < effMin || initial > effMax)) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.initial", "zoom initial value outside effective bounds")
+        }
+    } else {
+        if (min != null && max != null && min > max) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, path, "ordered bounds (min <= max)")
+        }
+        if (initial != null && ((min != null && initial < min) || (max != null && initial > max))) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path.initial", "initial value outside declared bounds")
+        }
+    }
+    return DrawingAxisBinding(
+        initial = initial,
+        max = max,
+        min = min,
+        sensitivity = sensitivity,
+        stateKey = stateKey,
+        step = step,
+    )
+}
+
+private fun decodeDrawingManipulation(value: JsonValue, path: String): DrawingManipulation {
+    val o = value.obj(path)
+    val x = o["x"]?.let { decodeDrawingAxisBinding(it, "$path.x", isZoom = false) }
+    val y = o["y"]?.let { decodeDrawingAxisBinding(it, "$path.y", isZoom = false) }
+    val panX = o["panX"]?.let { decodeDrawingAxisBinding(it, "$path.panX", isZoom = false) }
+    val panY = o["panY"]?.let { decodeDrawingAxisBinding(it, "$path.panY", isZoom = false) }
+    val zoom = o["zoom"]?.let { decodeDrawingAxisBinding(it, "$path.zoom", isZoom = true) }
+    val reset = o.optBool("reset", path) ?: false
+    val channels = listOfNotNull(
+        x?.let { "x" to it },
+        y?.let { "y" to it },
+        panX?.let { "panX" to it },
+        panY?.let { "panY" to it },
+        zoom?.let { "zoom" to it },
+    )
+    if (channels.isEmpty()) {
+        throw FuaranDecodeException(
+            FuaranDecodeException.WRONG_TYPE,
+            path,
+            "at least one manipulation channel ('x', 'y', 'panX', 'panY', or 'zoom') is required",
+        )
+    }
+    val seen = mutableMapOf<String, String>()
+    for ((ch, b) in channels) {
+        val first = seen[b.stateKey]
+        if (first != null) {
+            throw FuaranDecodeException(
+                FuaranDecodeException.WRONG_TYPE,
+                "$path.$ch.stateKey",
+                "duplicate stateKey '${b.stateKey}' across manipulation channels (already bound by '$first')",
+            )
+        }
+        seen[b.stateKey] = ch
+    }
+    return DrawingManipulation(panX = panX, panY = panY, reset = reset, x = x, y = y, zoom = zoom)
+}
+
+private fun decodeDrawingHandles(value: JsonValue?, path: String): List<DrawingHandle> {
+    if (value == null) return emptyList()
+    val items = value.array(path)
+    if (items.size > MAX_DRAWING_HANDLES) {
+        throw FuaranDecodeException(
+            FuaranDecodeException.WRONG_TYPE,
+            path,
+            "at most $MAX_DRAWING_HANDLES handles (got ${items.size})",
+        )
+    }
+    val handles =
+        items.mapIndexed { i, item ->
+            val hp = "$path[$i]"
+            val o = item.obj(hp)
+            val id = o.req("id", hp).str("$hp.id")
+            if (id.isBlank()) {
+                throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.id", "expected a non-empty handle id string")
+            }
+            val label = decodeTextSource(o.req("label", hp), "$hp.label")
+            val xStateKey = o.optStr("xStateKey", hp)?.also { k ->
+                if (k.isBlank()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.xStateKey", "expected a non-empty stateKey string")
+                if (k.startsWith("host.")) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.xStateKey", "expected a stateKey outside 'host.'")
+            }
+            val yStateKey = o.optStr("yStateKey", hp)?.also { k ->
+                if (k.isBlank()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.yStateKey", "expected a non-empty stateKey string")
+                if (k.startsWith("host.")) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.yStateKey", "expected a stateKey outside 'host.'")
+            }
+            if (xStateKey == null && yStateKey == null) {
+                throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, hp, "expected at least one bound axis ('xStateKey' or 'yStateKey')")
+            }
+            if (xStateKey != null && yStateKey != null && xStateKey == yStateKey) {
+                throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.yStateKey", "expected a distinct yStateKey from xStateKey")
+            }
+            fun checkCoord(coordName: String, boundsName: String): Pair<Double?, RangePair?> {
+                val coord = o.optDouble(coordName, hp)?.also {
+                    if (!it.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.$coordName", "expected a finite JSON number")
+                }
+                val bounds = o[boundsName]?.let { bv ->
+                    val bo = bv.obj("$hp.$boundsName")
+                    val bMin = bo.req("min", "$hp.$boundsName").double("$hp.$boundsName.min")
+                    if (!bMin.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.$boundsName.min", "expected a finite JSON number")
+                    val bMax = bo.req("max", "$hp.$boundsName").double("$hp.$boundsName.max")
+                    if (!bMax.isFinite()) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.$boundsName.max", "expected a finite JSON number")
+                    if (bMin > bMax) {
+                        throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.$boundsName", "ordered bounds (min <= max)")
+                    }
+                    if (coord != null && (coord < bMin || coord > bMax)) {
+                        throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.$coordName", "coordinate outside declared $boundsName")
+                    }
+                    RangePair(max = bMax, min = bMin)
+                }
+                return coord to bounds
+            }
+            val (x, xBounds) = checkCoord("x", "xBounds")
+            val (y, yBounds) = checkCoord("y", "yBounds")
+            val step = o.optDouble("step", hp)?.also {
+                if (!it.isFinite() || it <= 0.0) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.step", "expected a finite strictly-positive step (> 0)")
+            }
+            val hitRadius = o.optDouble("hitRadius", hp)?.also {
+                if (!it.isFinite() || it <= 0.0) throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$hp.hitRadius", "expected a finite strictly-positive hitRadius (> 0)")
+            }
+            DrawingHandle(
+                hitRadius = hitRadius,
+                id = id,
+                label = label,
+                step = step,
+                x = x,
+                xBounds = xBounds,
+                xStateKey = xStateKey,
+                y = y,
+                yBounds = yBounds,
+                yStateKey = yStateKey,
+            )
+        }
+    val seenIds = mutableSetOf<String>()
+    val seenKeys = mutableMapOf<String, String>()
+    handles.forEachIndexed { idx, h ->
+        if (!seenIds.add(h.id)) {
+            throw FuaranDecodeException(FuaranDecodeException.WRONG_TYPE, "$path[$idx].id", "duplicate handle id '${h.id}'")
+        }
+        listOf("xStateKey" to h.xStateKey, "yStateKey" to h.yStateKey).forEach { (field, key) ->
+            if (key != null) {
+                val firstOwner = seenKeys[key]
+                if (firstOwner != null) {
+                    throw FuaranDecodeException(
+                        FuaranDecodeException.WRONG_TYPE,
+                        "$path[$idx].$field",
+                        "duplicate stateKey '$key' across handles (already bound by '$firstOwner')",
+                    )
+                }
+                seenKeys[key] = "handles[$idx].$field"
+            }
+        }
+    }
+    return handles
+}
+
+private fun checkDrawingCrossSlot(path: String, handles: List<DrawingHandle>, manipulation: DrawingManipulation?) {
+    if (handles.isEmpty() || manipulation == null) return
+    val manipKeys =
+        listOfNotNull(
+            manipulation.x?.let { it.stateKey to "manipulation.x" },
+            manipulation.y?.let { it.stateKey to "manipulation.y" },
+            manipulation.panX?.let { it.stateKey to "manipulation.panX" },
+            manipulation.panY?.let { it.stateKey to "manipulation.panY" },
+            manipulation.zoom?.let { it.stateKey to "manipulation.zoom" },
+        ).toMap()
+    handles.forEachIndexed { idx, h ->
+        listOf("xStateKey" to h.xStateKey, "yStateKey" to h.yStateKey).forEach { (field, key) ->
+            if (key != null && key in manipKeys) {
+                throw FuaranDecodeException(
+                    FuaranDecodeException.WRONG_TYPE,
+                    "$path.handles[$idx].$field",
+                    "stateKey '$key' conflicts with ${manipKeys[key]}",
+                )
+            }
+        }
+    }
+}

@@ -7,6 +7,14 @@ to the projection's accept set, stated against the corpus revision it adopts.
 
 ## Unreleased
 
+### The corpus pin moves to `464683ca5bb6eb080152f365692921ee9cd8dec3` (Phase 2574)
+
+`corpus-pin.json` moves from `8b71a3ea` to `464683ca5bb6eb080152f365692921ee9cd8dec3` across six vocabulary revisions:
+
+- **D78 / §16 container role & node vocabulary.** `BoxRole` narrows to the seven landmark roles (`Group`, `Section`, `Main`, `Navigation`, `Aside`, `Header`, `Footer`); retired roles `Card`, `Dashboard`, and `Separator` lower leniently on decode (`Card` -> `Section` + `SurfaceRole.Region`/`Appearance.Outline` lifted onto `Node.style`; `Dashboard` -> `Section` + `AutoLayout`; `Separator` -> `Divider`). Added `NodeKind.Divider` and `NodeKind.Text`, plus `Appearance` and `SurfaceRole` on `SemanticStyle`.
+- **D79 / §16 retired per-spec visual fields.** Removed `BadgeVariant`, `ButtonVariant`, `HeadingVariant` and the per-spec visual styling properties (`Badge.variant`, `Button.variant`, `Heading.variant`, `Callout.tone`, `Fact.emphasis`/`tone`, `Icon.tone`, `LabelValueRow.emphasis`, `Metric.tone`/`weight`/`emphasis`, `Progress.tone`, `Toast.tone`). Incoming documents carrying them validate at their wire paths and lift onto `Node.style` when the corresponding `style` axis is unset/default.
+- **Additional vocabulary & validation rules.** Added `Select.groups` (`SelectOptionGroup`), `Button.affordance` / `Select.affordance` / `FormField.affordance`, `Box.themeScope` / `Box.keyBindings` (`BoxKey`), `ScrollArea.followEnd`, `Embed.srcDoc` (mutually exclusive with nullable `Embed.src`), `Markdown.citations`, `StaticRows.citations`, `Fact.reference`, `DataGrid.editOpKey` (plus near-misses `export`/`exportable_csv`/`downloadable`), `Drawing.handles` / `Drawing.manipulation` (with required `Drawing.style`), `FormFieldKind.Slider` and `FormFieldKind.Curve`, `Action.Choose` / `Action.Require`, `Chart.scale` / `withheldField` / `interval` / `sizeField` / `sortBy` / `pathField` / `ReferenceLineX`, `TextFormat.Password`, `ValueFormat` optional `locale` and currency `decimals`, signed 32-bit int validation on `Transform` `"int"` columns, and `MAX_NODE_DEPTH` (24) nesting bounds on recursive `Binding` and `Shape.Group` chains.
+
 ### The corpus pin moves to `8b71a3ea0c678159aabeceb516fb8b6a8c7daa07` (Phase 2411)
 
 `corpus-pin.json` moves past the corpus commits of Phase 2286 and Phase 2206. Both answers below land

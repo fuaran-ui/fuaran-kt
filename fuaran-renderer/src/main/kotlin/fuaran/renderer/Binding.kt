@@ -35,6 +35,7 @@ import fuaran.ui.PercentValueFormat
 import fuaran.ui.QueryBinding
 import fuaran.ui.RelativeTimeValueFormat
 import fuaran.ui.ResolvedRows
+import fuaran.ui.SelectOptionGroup
 import fuaran.ui.SelectionBinding
 import fuaran.ui.SignificantDigitsValueFormat
 import fuaran.ui.StateBinding
@@ -80,6 +81,14 @@ class BindingContext(
      * been seeded — the one place that default is decided, so no render arm has to remember it.
      */
     fun rowsFor(nodeId: String): ResolvedRows = rows[nodeId] ?: ResolvedRows.NotResolved
+
+    /** Return the raw JSON value backing a static or state-bound source when available locally. */
+    fun resolveJson(binding: Binding): JsonValue? =
+        when (binding) {
+            is StaticBinding -> binding.value
+            is StateBinding -> state[binding.key] ?: binding.defaultValue
+            else -> null
+        }
 
     /** Resolve a [Binding] to a display string. Exhaustive over the sealed hierarchy — no `else`. */
     fun resolve(binding: Binding): String =
@@ -251,7 +260,7 @@ fun formatCellValue(text: String, format: ValueFormat): String {
     return when (format) {
         NoValueFormat, CustomValueFormat, is DateTimeValueFormat -> text
         is NumberValueFormat -> String.format(Locale.ROOT, "%.${format.decimals ?: 0}f", n)
-        is CurrencyValueFormat -> "${format.code} " + String.format(Locale.ROOT, "%.2f", n)
+        is CurrencyValueFormat -> "${format.code} " + String.format(Locale.ROOT, "%.${format.decimals ?: 2}f", n)
         is PercentValueFormat -> String.format(Locale.ROOT, "%.${format.decimals ?: 0}f%%", n * 100)
         is SignificantDigitsValueFormat -> String.format(Locale.ROOT, "%.${format.digits}g", n)
         is DurationValueFormat -> formatDuration(n, format.unit, format.style)
@@ -279,4 +288,46 @@ fun tonedPillOf(
 ): Pair<String, ToneVariant> {
     val label = projectRowFieldString(row, field)
     return label to (map[label] ?: defaultTone)
+}
+
+data class SelectOptionItem(val value: String, val label: String)
+
+data class SelectOptionSection(val label: String?, val options: List<SelectOptionItem>)
+
+/**
+ * Partition `Select` options from [sourceJson] in their authored `source` order into section
+ * buckets matching [groups], with any ungrouped options collected in a final trailing section
+ * whose [SelectOptionSection.label] is `null`.
+ */
+fun selectOptionSections(sourceJson: JsonValue?, groups: List<SelectOptionGroup>): List<SelectOptionSection> {
+    val items = mutableListOf<SelectOptionItem>()
+    val arr = (sourceJson as? JsonArray)?.items.orEmpty()
+    for (item in arr) {
+        when (item) {
+            is JsonString -> if (item.value != "<opaque>") items.add(SelectOptionItem(item.value, item.value))
+            is JsonObject -> {
+                val value = (item["value"] as? JsonString)?.value ?: continue
+                if (value == "<opaque>") continue
+                val label = (item["label"] as? JsonString)?.value ?: value
+                items.add(SelectOptionItem(value, label))
+            }
+            else -> {}
+        }
+    }
+    if (items.isEmpty()) return emptyList()
+    if (groups.isEmpty()) return listOf(SelectOptionSection(label = null, options = items))
+    val groupedValues = groups.flatMapTo(mutableSetOf()) { it.values }
+    val sections = mutableListOf<SelectOptionSection>()
+    for (group in groups) {
+        val want = group.values.toSet()
+        val matched = items.filter { it.value in want }
+        if (matched.isNotEmpty()) {
+            sections.add(SelectOptionSection(label = group.label, options = matched))
+        }
+    }
+    val ungrouped = items.filter { it.value !in groupedValues }
+    if (ungrouped.isNotEmpty()) {
+        sections.add(SelectOptionSection(label = null, options = ungrouped))
+    }
+    return sections
 }

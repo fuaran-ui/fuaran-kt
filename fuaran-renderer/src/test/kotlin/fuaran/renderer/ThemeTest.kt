@@ -6,8 +6,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
-import fuaran.ui.BadgeVariant
 import fuaran.ui.Emphasis
+import fuaran.ui.JsonArray
+import fuaran.ui.JsonObject
+import fuaran.ui.JsonString
+import fuaran.ui.LiteralText
+import fuaran.ui.Node
+import fuaran.ui.Select
+import fuaran.ui.SelectOptionGroup
+import fuaran.ui.SemanticStyle
+import fuaran.ui.StaticBinding
 import fuaran.ui.StyleWeight
 import fuaran.ui.ToneVariant
 import org.junit.Assert.assertEquals
@@ -62,13 +70,48 @@ class ThemeTest {
     }
 
     @Test
-    fun badgeVariantsMapOntoDistinctTones() {
-        val swatches = mutableMapOf<BadgeVariant, Color>()
-        composeCapture { swatches[BadgeVariant.Brand] = badge(BadgeVariant.Brand).container }
-        composeCapture { swatches[BadgeVariant.Critical] = badge(BadgeVariant.Critical).container }
-        composeCapture { swatches[BadgeVariant.Success] = badge(BadgeVariant.Success).container }
-        assertNotEquals(swatches[BadgeVariant.Brand], swatches[BadgeVariant.Critical])
-        assertNotEquals(swatches[BadgeVariant.Success], swatches[BadgeVariant.Critical])
+    fun semanticStyleTonesMapOntoDistinctSwatches() {
+        val swatches = mutableMapOf<ToneVariant, Color>()
+        composeCapture { swatches[ToneVariant.Brand] = resolveStyle(SemanticStyle(tone = ToneVariant.Brand)).swatch.container }
+        composeCapture { swatches[ToneVariant.Critical] = resolveStyle(SemanticStyle(tone = ToneVariant.Critical)).swatch.container }
+        composeCapture { swatches[ToneVariant.Success] = resolveStyle(SemanticStyle(tone = ToneVariant.Success)).swatch.container }
+        assertNotEquals(swatches[ToneVariant.Brand], swatches[ToneVariant.Critical])
+        assertNotEquals(swatches[ToneVariant.Success], swatches[ToneVariant.Critical])
+    }
+
+    @Test
+    fun selectOptionSectionsPreservesSourceOrderAndPutsUngroupedLast() {
+        val source =
+            JsonArray(
+                listOf(
+                    JsonObject(mapOf("label" to JsonString("A"), "value" to JsonString("a"))),
+                    JsonObject(mapOf("label" to JsonString("U"), "value" to JsonString("u"))),
+                    JsonObject(mapOf("label" to JsonString("B"), "value" to JsonString("b"))),
+                ),
+            )
+        val groups = listOf(SelectOptionGroup(label = "Alpha", values = listOf("b", "a")))
+        val sections = selectOptionSections(source, groups)
+        assertEquals(2, sections.size)
+        assertEquals("Alpha", sections[0].label)
+        assertEquals(listOf("a", "b"), sections[0].options.map { it.value })
+        assertEquals(null, sections[1].label)
+        assertEquals(listOf("u"), sections[1].options.map { it.value })
+
+        composeCapture {
+            FuaranNode(
+                Node(
+                    id = "sel",
+                    kind =
+                        Select(
+                            label = LiteralText("Pick"),
+                            source = StaticBinding(source),
+                            value = StaticBinding(JsonString("a")),
+                            groups = groups,
+                        ),
+                ),
+            )
+            FuaranNode(Node(id = "txt", kind = fuaran.ui.Text(LiteralText("*literal*"))))
+        }
     }
 
     // --- helpers ------------------------------------------------------------ //
