@@ -1486,9 +1486,22 @@ private fun decodeTextSource(value: JsonValue, path: String): TextSource {
  * render projection never types them), so typing them here would be a separate behaviour change
  * with no fixture pinning it.
  */
+private tailrec fun staticPayloadPath(value: JsonValue, path: String): String {
+    if (value !is JsonObject) return path
+    return when ((value["\$type"] as? JsonString)?.value) {
+        "Static" -> "$path.value"
+        "Bound" -> {
+            val inner = value["binding"] ?: return path
+            staticPayloadPath(inner, "$path.binding")
+        }
+        else -> path
+    }
+}
+
 private fun decodeBindingScalar(value: JsonValue, path: String, expect: (JsonValue, String) -> Unit): Binding {
+    val payloadPath = staticPayloadPath(value, path)
     val b = decodeBinding(value, path)
-    if (b is StaticBinding) expect(b.value, path)
+    if (b is StaticBinding) expect(b.value, payloadPath)
     return b
 }
 

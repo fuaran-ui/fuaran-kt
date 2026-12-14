@@ -50,7 +50,7 @@ class AccessibilityProjectionTest {
     private fun flag(b: Boolean) = StaticBinding(JsonBool(b))
 
     private fun node(a11y: Accessibility?, body: String = "content") =
-        Node(id = "n", kind = Markdown(LiteralText(body)), accessibility = a11y)
+        Node(id = "n", kind = Markdown(text = LiteralText(body)), accessibility = a11y)
 
     // ── The neutral mapping set, re-run here ─────────────────────────────────
 

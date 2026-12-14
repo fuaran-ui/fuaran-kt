@@ -281,7 +281,7 @@ fun a11yMappingFailures(): List<String> {
     // Note these use the NODE overload — the hint sits on the envelope beside `accessibility`, not
     // inside it, so the trait overload structurally cannot see it.
 
-    fun node(kind: NodeKind = Markdown(LiteralText("Body")), tooltip: TextSource? = null, a11y: Accessibility? = null) =
+    fun node(kind: NodeKind = Markdown(text = LiteralText("Body")), tooltip: TextSource? = null, a11y: Accessibility? = null) =
         Node(id = "n", kind = kind, accessibility = a11y, tooltip = tooltip)
 
     c.check("aTooltipIsReportedDroppedRatherThanProjected") {
