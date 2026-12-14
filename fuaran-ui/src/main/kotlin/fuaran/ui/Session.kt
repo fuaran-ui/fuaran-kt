@@ -484,6 +484,15 @@ interface FuaranNativeBridge {
     fun sessionSetFilter(handle: Long, key: ByteArray, value: ByteArray): ByteArray
 
     fun sessionSetQuery(handle: Long, key: ByteArray, value: ByteArray): ByteArray
+
+    /** Decode a §21.1 ResolvedTheme JSON into a native theme handle, or `0` on failure (read [lastError]). */
+    fun themeNew(resolvedThemeJson: ByteArray): Long
+
+    /** Free a handle created by [themeNew] (`0` is a no-op). */
+    fun themeFree(handle: Long)
+
+    /** Resolve style + 5-layer runtime state colours via the Rust core. */
+    fun themeResolveStyle(handle: Long, requestJson: ByteArray): ByteArray
 }
 
 /**
@@ -582,6 +591,203 @@ class FuaranException(
                 path = str("path"),
                 errorClass = str("class"),
                 detail = str("message") ?: "session error",
+            )
+        }
+    }
+}
+
+/**
+ * Single-owner confined handle over `fuaran_theme_new` / `fuaran_theme_resolve_style` /
+ * `fuaran_theme_free`. Confinement and Cleaner cleanup mirror [FuaranSession].
+ */
+class FuaranThemeSession private constructor(
+    private val bridge: FuaranNativeBridge,
+    private val executor: ExecutorService,
+    private val handle: Long,
+) : AutoCloseable {
+    private val freed = AtomicBoolean(false)
+
+    @Volatile
+    private var closeRequested = false
+
+    private val cleanable: Cleaner.Cleanable =
+        CLEANER.register(this, ThemeReleaseState(bridge, executor, handle, freed))
+
+    fun resolveStyle(
+        mode: ThemeMode = ThemeMode.Light,
+        parentSurface: ConcreteSurface = ConcreteSurface.Canvas,
+        nodeKind: String,
+        boxRole: BoxRole? = null,
+        tone: ToneVariant = ToneVariant.Default,
+        appearance: Appearance = Appearance.Auto,
+        surface: SurfaceRole = SurfaceRole.Auto,
+        runtime: RuntimeState = RuntimeState.IDLE,
+    ): ResolvedStateStyle =
+        onExecutor {
+            val parts =
+                mutableListOf(
+                    "\"mode\":${JsonString(mode.wireName).encode()}",
+                    "\"parentSurface\":${JsonString(parentSurface.wireName).encode()}",
+                    "\"nodeKind\":${JsonString(nodeKind).encode()}",
+                    "\"tone\":${JsonString(tone.name).encode()}",
+                    "\"appearance\":${JsonString(appearance.name).encode()}",
+                    "\"surface\":${JsonString(surface.name).encode()}",
+                    "\"selection\":${JsonString(runtime.selection.wireName).encode()}",
+                    "\"validation\":${JsonString(runtime.validation.wireName).encode()}",
+                    "\"pointer\":${JsonString(runtime.pointer.wireName).encode()}",
+                    "\"focus\":${JsonString(runtime.focus.wireName).encode()}",
+                    "\"availability\":${JsonString(runtime.availability.wireName).encode()}",
+                )
+            if (boxRole != null) {
+                parts.add("\"boxRole\":${JsonString(boxRole.name).encode()}")
+            }
+            val request = "{${parts.joinToString(",")}}"
+            val response = bridge.themeResolveStyle(handle, request.toByteArray(UTF_8)).toString(UTF_8)
+            val root =
+                try {
+                    Json.parse(response)
+                } catch (e: JsonSyntaxException) {
+                    throw FuaranException("INVALID_RESPONSE", null, null, e.message ?: "invalid response JSON")
+                } catch (e: JsonLimitException) {
+                    throw FuaranException("INVALID_RESPONSE", null, null, e.message ?: "oversized response JSON")
+                }
+            val obj =
+                root as? JsonObject
+                    ?: throw FuaranException("INVALID_RESPONSE", null, null, "expected response JSON object")
+            if (obj["error"] != null) {
+                throw FuaranException.fromEnvelope(response)
+            }
+            parseResolvedStateStyle(obj)
+        }
+
+    override fun close() {
+        closeRequested = true
+        cleanable.clean()
+    }
+
+    private fun <T> onExecutor(task: () -> T): T {
+        if (closeRequested) {
+            throw FuaranSessionClosedException("FuaranThemeSession has been closed")
+        }
+        val future =
+            try {
+                executor.submit(
+                    Callable {
+                        if (freed.get()) {
+                            throw FuaranSessionClosedException("FuaranThemeSession has been closed")
+                        }
+                        task()
+                    },
+                )
+            } catch (_: RejectedExecutionException) {
+                throw FuaranSessionClosedException("FuaranThemeSession has been closed")
+            }
+        return try {
+            future.get()
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private class ThemeReleaseState(
+        private val bridge: FuaranNativeBridge,
+        private val executor: ExecutorService,
+        private val handle: Long,
+        private val freed: AtomicBoolean,
+    ) : Runnable {
+        override fun run() {
+            try {
+                executor
+                    .submit {
+                        freed.set(true)
+                        bridge.themeFree(handle)
+                    }
+                    .get()
+            } catch (_: Throwable) {
+            } finally {
+                executor.shutdown()
+            }
+        }
+    }
+
+    companion object {
+        private val CLEANER: Cleaner = Cleaner.create()
+
+        fun create(bridge: FuaranNativeBridge, resolvedThemeJson: String): FuaranThemeSession {
+            val executor =
+                Executors.newSingleThreadExecutor { r ->
+                    Thread(r, "fuaran-theme-session").apply { isDaemon = true }
+                }
+            val handle =
+                try {
+                    executor
+                        .submit(
+                            Callable {
+                                val h = bridge.themeNew(resolvedThemeJson.toByteArray(UTF_8))
+                                if (h == 0L) {
+                                    throw FuaranException.fromEnvelope(bridge.lastError().toString(UTF_8))
+                                }
+                                h
+                            },
+                        )
+                        .get()
+                } catch (e: ExecutionException) {
+                    executor.shutdownNow()
+                    throw e.cause ?: e
+                }
+            return FuaranThemeSession(bridge, executor, handle)
+        }
+
+        private fun parseResolvedStateStyle(obj: JsonObject): ResolvedStateStyle {
+            fun str(k: String): String =
+                (obj[k] as? JsonString)?.value
+                    ?: throw FuaranException("INVALID_RESPONSE", k, null, "missing string '$k'")
+
+            fun hex(k: String): Rgba8 {
+                val raw = str(k)
+                return Rgba8.parseHex(raw)
+                    ?: throw FuaranException("INVALID_RESPONSE", k, null, "invalid hex '$raw'")
+            }
+
+            fun paint(k: String): ResolvedPaint {
+                val raw = str(k)
+                if (raw == "transparent") return ResolvedPaint.Transparent
+                val c =
+                    Rgba8.parseHex(raw)
+                        ?: throw FuaranException("INVALID_RESPONSE", k, null, "invalid paint '$raw'")
+                return ResolvedPaint.Solid(c)
+            }
+
+            fun optHex(k: String): Rgba8? {
+                val v = obj[k] ?: return null
+                if (v is JsonNull) return null
+                val raw = (v as? JsonString)?.value ?: return null
+                return Rgba8.parseHex(raw)
+                    ?: throw FuaranException("INVALID_RESPONSE", k, null, "invalid optional hex '$raw'")
+            }
+
+            val concreteSurface =
+                ConcreteSurface.tryParse(str("concreteSurface"))
+                    ?: throw FuaranException("INVALID_RESPONSE", "concreteSurface", null, "unknown surface")
+            val concreteAppearance =
+                ConcreteAppearance.tryParse(str("concreteAppearance"))
+                    ?: throw FuaranException("INVALID_RESPONSE", "concreteAppearance", null, "unknown appearance")
+            val polarity =
+                SurfacePolarity.tryParse(str("polarity"))
+                    ?: throw FuaranException("INVALID_RESPONSE", "polarity", null, "unknown polarity")
+
+            return ResolvedStateStyle(
+                concreteSurface = concreteSurface,
+                concreteAppearance = concreteAppearance,
+                polarity = polarity,
+                surfaceBg = hex("surfaceBg"),
+                decorativeRule = hex("decorativeRule"),
+                fill = paint("fill"),
+                ink = hex("ink"),
+                border = paint("border"),
+                iconInk = hex("iconInk"),
+                focusRing = optHex("focusRing"),
+                selectionIndicator = optHex("selectionIndicator"),
             )
         }
     }

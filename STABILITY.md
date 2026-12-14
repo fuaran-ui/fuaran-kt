@@ -7,6 +7,10 @@ to the projection's accept set, stated against the corpus revision it adopts.
 
 ## Unreleased
 
+### Native `ResolvedTheme` lookup & C-ABI / JNI surface (Phase 3163)
+
+- **Additive (C-ABI / JNI / Kotlin):** Added §21.1 `ResolvedTheme` JSON decoder (`fuaran.ui.ResolvedTheme`, bounded by `MAX_DOCUMENT_BYTES = 33,554,432` and `WireLimits`), 1-byte `ConcreteSurface` (`Canvas | Region | Sunken | Chrome | Overlay`), `ConcreteAppearance`, `SurfacePolarity`, `ThemeMode`, O(1) `(ThemeMode, ConcreteSurface, ToneVariant, ConcreteAppearance)` slot lookup, `BoxSurfaceRules` / `AppearanceRules` `Auto` lowering, `ComponentStyleOverride`, and 5-layer runtime state resolution (`Selection < Validation < Pointer < Focus < Availability`). Added `FuaranNative.themeNew` / `themeFree` / `themeResolveStyle` (`FuaranNativeBridge`, `NativeBridge`, `FuaranThemeSession`, `fuaran_jni.c`, byte-parity copy of `fuaran.h`) and Compose `LocalFuaranResolvedTheme` / `LocalFuaranSurface` propagation in `fuaran-renderer`. Zero wire decode breaking changes.
+
 ### The corpus pin moves to `464683ca5bb6eb080152f365692921ee9cd8dec3` (Phase 2574)
 
 `corpus-pin.json` moves from `8b71a3ea` to `464683ca5bb6eb080152f365692921ee9cd8dec3` across six vocabulary revisions:

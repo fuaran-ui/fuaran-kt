@@ -3,14 +3,20 @@
 package fuaran.core
 
 import fuaran.testing.WireCorpus
+import fuaran.ui.Appearance
 import fuaran.ui.Badge
 import fuaran.ui.BoundText
 import fuaran.ui.Box
+import fuaran.ui.BoxRole
 import fuaran.ui.Callout
+import fuaran.ui.ConcreteAppearance
+import fuaran.ui.ConcreteSurface
 import fuaran.ui.Fact
+import fuaran.ui.FocusState
 import fuaran.ui.FuaranException
 import fuaran.ui.FuaranSession
 import fuaran.ui.FuaranSessionClosedException
+import fuaran.ui.FuaranThemeSession
 import fuaran.ui.JsonObject
 import fuaran.ui.JsonString
 import fuaran.ui.LiteralText
@@ -18,8 +24,17 @@ import fuaran.ui.Markdown
 import fuaran.ui.Metric
 import fuaran.ui.Node
 import fuaran.ui.Placement
+import fuaran.ui.PointerState
+import fuaran.ui.ResolvedPaint
 import fuaran.ui.ResolvedRows
+import fuaran.ui.Rgba8
+import fuaran.ui.RuntimeState
 import fuaran.ui.SelectionBinding
+import fuaran.ui.SelectionState
+import fuaran.ui.SurfacePolarity
+import fuaran.ui.SurfaceRole
+import fuaran.ui.ThemeMode
+import fuaran.ui.ToneVariant
 import fuaran.ui.decodeNode
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -563,6 +578,73 @@ fun main() {
                 }
             require(e != null) { "expected a refusal for an absent node" }
             require(e.code == "NodeNotFound") { "expected NodeNotFound, got ${e.code}" }
+        }
+    }
+
+    // --- ResolvedTheme JNI round-trip (Phase 3163): inverted light Chrome + 5-layer cascade ---
+    fun buildNativeThemeJson(): String {
+        fun idle(bg: String, sb: String, fg: String, ob: String, sol: String, onSol: String): String =
+            """{"subtleBg":"$bg","subtleBorder":"$sb","fg":"$fg","outlineBorder":"$ob","solidBg":"$sol","onSolid":"$onSol"}"""
+
+        fun states(disFg: String, disBg: String, disBd: String, hovFg: String, hovBg: String, hovSol: String): String =
+            """{"hoverSubtleBg":"$hovBg","activeSubtleBg":"#d1d9ea","hoverFg":"$hovFg","activeFg":"#062fc9","focusBorder":"#3b6bdf","hoverSolidBg":"$hovSol","activeSolidBg":"#0731c7","disabledBg":"$disBg","disabledFg":"$disFg","disabledBorder":"$disBd"}"""
+
+        fun palette(pol: String, bg: String, ink: String, brandSol: String, rule: String): String {
+            val i = idle("#e9f0ff", "#a9c5ff", ink, "#628ae3", brandSol, "#ffffff")
+            val b = idle("#e9f0ff", "#a9c5ff", "#1d4ed8", "#628ae3", brandSol, "#ffffff")
+            val c = idle("#fee2e2", "#fca5a5", "#b91c1c", "#dc2626", "#b91c1c", "#ffffff")
+            val s = states("#646a70", "#edeeef", "#dde0e3", "#103fd2", "#dde4f4", "#1140d0")
+            return """{"polarity":"$pol","baselines":{"surfaceBg":"$bg","primaryInk":"$ink","secondaryInk":"#474e55","mutedInk":"#646a70","decorativeRule":"$rule","controlBorder":"#83888d","focusRingColor":"#3b6bdf","selectionBg":"#e9f0ff","selectionInk":"#1d4ed8","selectionIndicator":"#1d4ed8"},"tones":{"default":$i,"subdued":$i,"brand":$b,"success":$i,"warning":$i,"critical":$c,"info":$i},"states":{"default":$s,"subdued":$s,"brand":$s,"success":$s,"warning":$s,"critical":$s,"info":$s}}"""
+        }
+        val lc = palette("LightSurface", "#ffffff", "#13161c", "#1d4ed8", "#dde0e3")
+        val ch = palette("DarkSurface", "#161a23", "#eaeff7", "#366cf8", "#2d3544")
+        val dk = palette("DarkSurface", "#0f1218", "#eaeff7", "#366cf8", "#2d3544")
+        val th = """{"default":"#83888d","subdued":"#83888d","brand":"#628ae3","success":"#628ae3","warning":"#628ae3","critical":"#dc2626","info":"#628ae3"}"""
+        return """{"${'$'}type":"ResolvedTheme","designLanguageId":"kt-jni-test","light":{"canvas":$lc,"region":$lc,"sunken":$lc,"chrome":$ch,"overlay":$lc},"dark":{"canvas":$dk,"region":$dk,"sunken":$dk,"chrome":$ch,"overlay":$dk},"scale":{"spacing":{"xs":"4px","lg":"16px"},"radius":{"sm":"4px","md":"6px"},"fontScale":{"base":"14px"},"fontWeight":{"regular":400},"lineHeight":{"normal":1.5},"borderWidth":"1px","focusRingWidth":"2px","focusRingOffset":"2px","buttonPadX":"12px","buttonPadY":"8px","fontSans":"sans","fontMono":"mono","fontDisplay":"display","chartSeriesHex":["#1a86ac"],"chartPositiveHex":"#21a766","chartNegativeHex":"#d3241b","chartNeutralHex":"#999999"},"legacyHoverBorders":$th,"legacyActiveBorders":$th,"sequentialRampHex":["#e9f0ff","#1d4ed8"],"divergingRampHex":["#b91c1c","#1d4ed8"],"rampLabelHex":"#13161c","boxSurfaceRules":[{"boxRole":"Navigation","surface":"Chrome"}],"appearanceRules":[{"appearance":"Solid","nodeKind":"button","tone":"Brand"},{"appearance":"Outline","nodeKind":"button"}],"defaultAppearance":"Plain"}"""
+    }
+
+    runner.check("resolved-theme/jni-round-trip-and-invalid-rejection") {
+        val bad =
+            try {
+                FuaranThemeSession.create(NativeBridge, "{not json")
+                null
+            } catch (e: FuaranException) {
+                e
+            }
+        require(bad != null && bad.code == "INVALID_JSON") { "expected INVALID_JSON, got $bad" }
+
+        FuaranThemeSession.create(NativeBridge, buildNativeThemeJson()).use { ts ->
+            val nav = ts.resolveStyle(
+                mode = ThemeMode.Light,
+                parentSurface = ConcreteSurface.Canvas,
+                nodeKind = "Box",
+                boxRole = BoxRole.Navigation,
+                tone = ToneVariant.Default,
+                appearance = Appearance.Auto,
+                surface = SurfaceRole.Auto,
+            )
+            require(nav.concreteSurface == ConcreteSurface.Chrome) { "expected Chrome, got ${nav.concreteSurface}" }
+            require(nav.polarity == SurfacePolarity.DarkSurface) { "expected DarkSurface, got ${nav.polarity}" }
+            require(nav.surfaceBg == Rgba8(0x16, 0x1a, 0x23)) { "expected #161a23, got ${nav.surfaceBg}" }
+
+            val cta = ts.resolveStyle(
+                mode = ThemeMode.Light,
+                parentSurface = nav.concreteSurface,
+                nodeKind = "Button",
+                tone = ToneVariant.Brand,
+                appearance = Appearance.Auto,
+                surface = SurfaceRole.Auto,
+                runtime = RuntimeState(
+                    selection = SelectionState.Selected,
+                    pointer = PointerState.Hover,
+                    focus = FocusState.FocusVisible,
+                ),
+            )
+            require(cta.concreteSurface == ConcreteSurface.Chrome) { "expected Chrome child, got ${cta.concreteSurface}" }
+            require(cta.concreteAppearance == ConcreteAppearance.Solid) { "expected Solid, got ${cta.concreteAppearance}" }
+            require(cta.fill == ResolvedPaint.Solid(Rgba8(0xe9, 0xf0, 0xff))) { "expected selectionBg, got ${cta.fill}" }
+            require(cta.focusRing == Rgba8(0x3b, 0x6b, 0xdf)) { "expected focusRing, got ${cta.focusRing}" }
+            require(cta.selectionIndicator == Rgba8(0x1d, 0x4e, 0xd8)) { "expected selectionIndicator, got ${cta.selectionIndicator}" }
         }
     }
 

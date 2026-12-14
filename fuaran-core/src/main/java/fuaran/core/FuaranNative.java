@@ -122,4 +122,13 @@ public final class FuaranNative {
     public static native byte[] sessionSetFilter(long handle, byte[] key, byte[] value);
 
     public static native byte[] sessionSetQuery(long handle, byte[] key, byte[] value);
+
+    /** Decode a §21.1 ResolvedTheme JSON document into an opaque native theme handle (0 on refusal). */
+    public static native long themeNew(byte[] resolvedThemeJson);
+
+    /** Free a theme handle returned by {@link #themeNew} (0 is a no-op). */
+    public static native void themeFree(long handle);
+
+    /** Resolve concrete surface, appearance, polarity, and 5-layer state colours for one request JSON. */
+    public static native byte[] themeResolveStyle(long handle, byte[] requestJson);
 }

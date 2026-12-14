@@ -2,11 +2,17 @@
 // Copyright Diametrical Ltd.
 package fuaran.renderer
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box as CBox
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,10 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button as M3Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -29,6 +37,7 @@ import androidx.compose.material3.Switch as M3Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -124,10 +133,18 @@ import fuaran.ui.ProgressCell
 import fuaran.ui.RangeField
 import fuaran.ui.RangedNumberField
 import fuaran.ui.RatingField
+import fuaran.ui.AvailabilityState
+import fuaran.ui.ConcreteAppearance
+import fuaran.ui.ConcreteSurface
+import fuaran.ui.FocusState
+import fuaran.ui.PointerState
+import fuaran.ui.ResolvedPaint
 import fuaran.ui.ResolvedRows
+import fuaran.ui.RuntimeState
 import fuaran.ui.ScrollArea
 import fuaran.ui.SegmentedChoiceField
 import fuaran.ui.Select
+import fuaran.ui.SelectionState
 import fuaran.ui.SemanticStyle
 import fuaran.ui.Skeleton
 import fuaran.ui.SliderField
@@ -194,20 +211,20 @@ private fun RenderNodeKind(node: Node, ctx: BindingContext) {
     when (val k = node.kind) {
         // Layout
         is Box -> RenderBox(k, node.style, ctx)
-        is Divider -> RenderDivider(k, ctx)
+        is Divider -> RenderDivider(k, node.style, ctx)
         is SplitPanel -> RenderSplitPanel(k, ctx)
-        is Tabs -> RenderTabs(k, ctx)
+        is Tabs -> RenderTabs(k, node.style, ctx)
         is Stepper -> RenderStepper(k, ctx)
         is SummaryList -> RenderSummaryList(k, ctx)
         is Disclosure -> RenderDisclosure(k, ctx)
-        is Modal -> RenderModal(k, ctx)
+        is Modal -> RenderModal(k, node.style, ctx)
         is ScrollArea -> RenderScrollArea(k, ctx)
         is Mount -> InfoCard("Mount", k.scopeId + " · " + k.capabilities.joinToString(","))
         is Switch -> RenderSwitch(k, ctx)
         // Display
         is Heading -> RenderHeading(k, node.style, ctx)
         is TextNode -> RenderTextNode(k, node.style, ctx)
-        is Markdown -> Text(ctx.resolveText(k.text), modifier = Modifier.padding(2.dp))
+        is Markdown -> RenderMarkdownText(k, node.style, ctx)
         is Metric -> RenderMetric(k, node.style, ctx)
         is Badge -> RenderBadge(k, node.style, ctx)
         is Sparkline -> RenderSparkline()
@@ -217,7 +234,7 @@ private fun RenderNodeKind(node: Node, ctx: BindingContext) {
         is LabelValueRow -> RenderLabelValueRow(k, node.style, ctx)
         is Fact -> RenderFact(k, node.style, ctx)
         is Icon -> RenderIcon(k, node.style, ctx)
-        is Link -> RenderLink(k, ctx)
+        is Link -> RenderLink(k, node.style, ctx)
         is Image -> RenderImage(k, ctx)
         is Media -> RenderMedia(k, ctx)
         is Embed -> RenderEmbed(k, ctx)
@@ -335,34 +352,105 @@ private fun RenderChildren(children: List<Node>, layout: BoxLayout, ctx: Binding
 
 @Composable
 private fun RenderBox(k: Box, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val parentSurface = LocalFuaranSurface.current
+    val resolved = resolveNodeStateStyle("Box", boxRole = k.role, style = style)
     val body: @Composable () -> Unit = {
         k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 2.dp)) }
         RenderChildren(k.children, k.layout, ctx)
     }
-    if (style?.surface == SurfaceRole.Region || style?.appearance == Appearance.Outline) {
-        Card(Modifier.padding(4.dp)) { Column(Modifier.padding(10.dp)) { body() } }
+    if (resolvedTheme == null && (style?.surface == SurfaceRole.Region || style?.appearance == Appearance.Outline)) {
+        CompositionLocalProvider(LocalFuaranSurface provides resolved.concreteSurface) {
+            Card(Modifier.padding(4.dp)) { Column(Modifier.padding(10.dp)) { body() } }
+        }
         return
     }
-    when (k.role) {
-        BoxRole.Group -> Column(Modifier.padding(2.dp)) { body() }
-        BoxRole.Section, BoxRole.Main, BoxRole.Navigation, BoxRole.Aside, BoxRole.Header, BoxRole.Footer ->
-            Column(Modifier.padding(8.dp)) { body() }
+    val cornerRadius = (resolvedTheme?.spatial?.cornerRadiusPx?.toFloat() ?: 8f).dp
+    val borderWidth = (resolvedTheme?.spatial?.borderWeightPx?.toFloat() ?: 1f).dp
+    val shape = RoundedCornerShape(cornerRadius)
+    val fillCol =
+        when (val f = resolved.fill) {
+            is ResolvedPaint.Solid -> f.color.toComposeColor()
+            ResolvedPaint.Transparent ->
+                if (resolvedTheme != null && resolved.concreteSurface != parentSurface) {
+                    resolved.surfaceBg.toComposeColor()
+                } else {
+                    Color.Transparent
+                }
+        }
+    val borderCol = (resolved.border as? ResolvedPaint.Solid)?.color?.toComposeColor()
+    val pad =
+        when (k.role) {
+            BoxRole.Main -> 12.dp
+            BoxRole.Section -> 10.dp
+            BoxRole.Navigation, BoxRole.Header, BoxRole.Footer, BoxRole.Aside -> 8.dp
+            BoxRole.Group ->
+                if (resolved.concreteAppearance != ConcreteAppearance.Plain || resolved.concreteSurface != parentSurface) {
+                    8.dp
+                } else {
+                    2.dp
+                }
+        }
+    val outerPad =
+        if (resolved.concreteSurface != parentSurface || borderCol != null || fillCol != Color.Transparent) {
+            Modifier.padding(4.dp)
+        } else {
+            Modifier
+        }
+    var boxMod = outerPad.background(fillCol, shape)
+    if (borderCol != null) {
+        boxMod = boxMod.border(borderWidth, borderCol, shape)
+    }
+    boxMod = boxMod.padding(pad)
+
+    val contentInk =
+        if (resolvedTheme != null) {
+            resolved.ink.toComposeColor()
+        } else {
+            LocalContentColor.current
+        }
+    CompositionLocalProvider(
+        LocalFuaranSurface provides resolved.concreteSurface,
+        LocalContentColor provides contentInk,
+    ) {
+        Column(modifier = boxMod) { body() }
     }
 }
 
 @Composable
-private fun RenderDivider(k: Divider, ctx: BindingContext) {
+private fun RenderDivider(k: Divider, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val mode = LocalFuaranThemeMode.current
+    val resolved = resolveNodeStateStyle("Divider", style = style)
+    val thickness = (resolvedTheme?.spatial?.borderWeightPx?.toFloat() ?: 1f).dp
     val label = k.label?.let { ctx.resolveText(it) }?.ifBlank { null }
+    if (resolvedTheme == null) {
+        if (label == null) {
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            ) {
+                HorizontalDivider(Modifier.weight(1f))
+                Text(label, fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(horizontal = 8.dp))
+                HorizontalDivider(Modifier.weight(1f))
+            }
+        }
+        return
+    }
+    val ruleColor = resolved.decorativeRule.toComposeColor()
+    val labelColor = resolvedTheme.surfacePalette(mode, resolved.concreteSurface).baselines.mutedInk.toComposeColor()
     if (label == null) {
-        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = thickness, color = ruleColor)
     } else {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         ) {
-            HorizontalDivider(Modifier.weight(1f))
-            Text(label, fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(horizontal = 8.dp))
-            HorizontalDivider(Modifier.weight(1f))
+            HorizontalDivider(Modifier.weight(1f), thickness = thickness, color = ruleColor)
+            Text(label, fontSize = 11.sp, color = labelColor, modifier = Modifier.padding(horizontal = 8.dp))
+            HorizontalDivider(Modifier.weight(1f), thickness = thickness, color = ruleColor)
         }
     }
 }
@@ -375,21 +463,49 @@ private fun RenderSplitPanel(k: SplitPanel, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderTabs(k: fuaran.ui.Tabs, ctx: BindingContext) {
+private fun RenderTabs(k: fuaran.ui.Tabs, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val parentSurface = LocalFuaranSurface.current
+    val surface =
+        resolvedTheme?.resolveConcreteSurface(
+            parentSurface = parentSurface,
+            nodeKind = "Tabs",
+            boxRole = null,
+            requestedSurface = style?.surface ?: SurfaceRole.Auto,
+        ) ?: ConcreteSurface.fromWire(style?.surface ?: SurfaceRole.Auto) ?: parentSurface
     val active = ctx.resolveInt(k.activeIndex, 0).coerceIn(0, (k.children.size - 1).coerceAtLeast(0))
-    Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            k.children.indices.forEach { i ->
-                val label = k.tabHeaders?.getOrNull(i)?.let { ctx.resolveText(it.label) } ?: "Tab ${i + 1}"
-                Text(
-                    label,
-                    fontWeight = if (i == active) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.padding(4.dp),
-                )
+    CompositionLocalProvider(LocalFuaranSurface provides surface) {
+        Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                k.children.indices.forEach { i ->
+                    val label = k.tabHeaders?.getOrNull(i)?.let { ctx.resolveText(it.label) } ?: "Tab ${i + 1}"
+                    val selected = i == active
+                    val tabStyle =
+                        resolveNodeStateStyle(
+                            nodeKind = "Tabs",
+                            style = style,
+                            runtime = RuntimeState(
+                                selection = if (selected) SelectionState.Selected else SelectionState.Unselected,
+                            ),
+                        )
+                    val bg = (tabStyle.fill as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: Color.Transparent
+                    val ink = if (resolvedTheme != null) tabStyle.ink.toComposeColor() else Color.Unspecified
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            label,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = ink,
+                            modifier = Modifier.background(bg, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                        tabStyle.selectionIndicator?.let { ind ->
+                            CBox(Modifier.width(24.dp).height(2.dp).background(ind.toComposeColor())) {}
+                        }
+                    }
+                }
             }
+            HorizontalDivider()
+            k.children.getOrNull(active)?.let { FuaranNode(it, ctx) }
         }
-        HorizontalDivider()
-        k.children.getOrNull(active)?.let { FuaranNode(it, ctx) }
     }
 }
 
@@ -424,10 +540,36 @@ private fun RenderDisclosure(k: Disclosure, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderModal(k: Modal, ctx: BindingContext) {
-    Card(Modifier.padding(4.dp)) {
-        Column(Modifier.padding(10.dp)) {
-            k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.Bold) }
+private fun RenderModal(k: Modal, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val resolved = resolveNodeStateStyle("Modal", style = style)
+    if (resolvedTheme == null) {
+        CompositionLocalProvider(LocalFuaranSurface provides resolved.concreteSurface) {
+            Card(Modifier.padding(4.dp)) {
+                Column(Modifier.padding(10.dp)) {
+                    k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.Bold) }
+                    k.children.forEach { FuaranNode(it, ctx) }
+                }
+            }
+        }
+        return
+    }
+    val shape = RoundedCornerShape((resolvedTheme.spatial?.cornerRadiusPx?.toFloat() ?: 8f).dp)
+    val borderWidth = (resolvedTheme.spatial?.borderWeightPx?.toFloat() ?: 1f).dp
+    val bg = (resolved.fill as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: resolved.surfaceBg.toComposeColor()
+    val borderCol = (resolved.border as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: resolved.decorativeRule.toComposeColor()
+    CompositionLocalProvider(
+        LocalFuaranSurface provides resolved.concreteSurface,
+        LocalContentColor provides resolved.ink.toComposeColor(),
+    ) {
+        Column(
+            Modifier
+                .padding(4.dp)
+                .background(bg, shape)
+                .border(borderWidth, borderCol, shape)
+                .padding(10.dp),
+        ) {
+            k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.Bold, color = resolved.ink.toComposeColor()) }
             k.children.forEach { FuaranNode(it, ctx) }
         }
     }
@@ -472,21 +614,41 @@ private fun RenderSwitch(k: Switch, ctx: BindingContext) {
 
 @Composable
 private fun RenderHeading(k: Heading, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
     val rs = resolveStyle(style)
+    val resolved = resolveNodeStateStyle("Heading", style = style)
     val size = (headingSizeSp(style?.role, k.level) * rs.scale).sp
-    Text(ctx.resolveText(k.text), fontSize = size, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 2.dp))
+    val ink = if (resolvedTheme != null) resolved.ink.toComposeColor() else Color.Unspecified
+    Text(ctx.resolveText(k.text), fontSize = size, fontWeight = FontWeight.Bold, color = ink, modifier = Modifier.padding(vertical = 2.dp))
 }
 
 @Composable
 private fun RenderTextNode(k: TextNode, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
     val rs = resolveStyle(style)
-    val tint = if (style != null && style.tone != ToneVariant.Default) rs.swatch.accent else Color.Unspecified
+    val resolved = resolveNodeStateStyle("Text", style = style)
+    val tint =
+        if (resolvedTheme != null) {
+            resolved.ink.toComposeColor()
+        } else if (style != null && style.tone != ToneVariant.Default) {
+            rs.swatch.accent
+        } else {
+            Color.Unspecified
+        }
     Text(
         ctx.resolveText(k.text),
         fontWeight = rs.weight,
         color = tint,
         modifier = Modifier.padding(2.dp),
     )
+}
+
+@Composable
+private fun RenderMarkdownText(k: Markdown, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val resolved = resolveNodeStateStyle("Markdown", style = style)
+    val tint = if (resolvedTheme != null) resolved.ink.toComposeColor() else Color.Unspecified
+    Text(ctx.resolveText(k.text), color = tint, modifier = Modifier.padding(2.dp))
 }
 
 @Composable
@@ -527,6 +689,19 @@ private fun RenderMetric(k: Metric, style: SemanticStyle?, ctx: BindingContext) 
 
 @Composable
 private fun RenderBadge(k: Badge, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    if (resolvedTheme != null) {
+        val resolved = resolveNodeStateStyle("Badge", style = style)
+        val shape = RoundedCornerShape(8.dp)
+        val bg = (resolved.fill as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: Color.Transparent
+        val borderCol = (resolved.border as? ResolvedPaint.Solid)?.color?.toComposeColor()
+        var mod = Modifier.background(bg, shape)
+        if (borderCol != null) mod = mod.border(1.dp, borderCol, shape)
+        CBox(mod.padding(horizontal = 8.dp, vertical = 2.dp)) {
+            Text(ctx.resolveText(k.label), fontSize = 12.sp, color = resolved.ink.toComposeColor())
+        }
+        return
+    }
     val swatch = tone(style?.tone ?: ToneVariant.Subdued)
     CBox(
         Modifier
@@ -549,6 +724,22 @@ private fun RenderSparkline() {
 
 @Composable
 private fun RenderCallout(k: Callout, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    if (resolvedTheme != null) {
+        val resolved = resolveNodeStateStyle("Callout", style = style)
+        val shape = RoundedCornerShape((resolvedTheme.spatial?.cornerRadiusPx?.toFloat() ?: 6f).dp)
+        val bg = (resolved.fill as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: Color.Transparent
+        val borderCol = (resolved.border as? ResolvedPaint.Solid)?.color?.toComposeColor()
+        var mod = Modifier.background(bg, shape)
+        if (borderCol != null) mod = mod.border(1.dp, borderCol, shape)
+        CBox(mod.padding(4.dp)) {
+            Column(Modifier.padding(10.dp)) {
+                k.heading?.let { Text(ctx.resolveText(it), fontWeight = FontWeight.Bold, color = resolved.ink.toComposeColor()) }
+                Text(ctx.resolveText(k.body), color = resolved.ink.toComposeColor())
+            }
+        }
+        return
+    }
     val swatch = tone(style?.tone ?: ToneVariant.Default)
     CBox(Modifier.background(swatch.container, RoundedCornerShape(6.dp)).padding(4.dp)) {
         Column(Modifier.padding(10.dp)) {
@@ -620,15 +811,18 @@ private fun RenderFact(k: Fact, style: SemanticStyle?, ctx: BindingContext) {
 
 @Composable
 private fun RenderIcon(k: Icon, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val resolved = resolveNodeStateStyle("Icon", style = style)
     val px = when (k.size) {
         IconSize.Small -> 12.sp
         IconSize.Medium -> 16.sp
         IconSize.Large -> 22.sp
     }
+    val tint = if (resolvedTheme != null) resolved.iconInk.toComposeColor() else tone(style?.tone ?: ToneVariant.Default).accent
     Text(
         text = k.icon,
         fontSize = px,
-        color = tone(style?.tone ?: ToneVariant.Default).accent,
+        color = tint,
         modifier = Modifier
             .padding(2.dp)
             .semantics {
@@ -644,8 +838,17 @@ private fun RenderIcon(k: Icon, style: SemanticStyle?, ctx: BindingContext) {
 }
 
 @Composable
-private fun RenderLink(k: Link, ctx: BindingContext) {
-    Text(ctx.resolveText(k.label), color = Color(0xFF1565C0), modifier = Modifier.padding(2.dp))
+private fun RenderLink(k: Link, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val linkTone = if (style == null || style.tone == ToneVariant.Default) ToneVariant.Brand else style.tone
+    val linkStyle = (style ?: SemanticStyle()).copy(tone = linkTone)
+    val tint =
+        if (resolvedTheme != null) {
+            resolveNodeStateStyle("Link", style = linkStyle).ink.toComposeColor()
+        } else {
+            Color(0xFF1565C0)
+        }
+    Text(ctx.resolveText(k.label), color = tint, textDecoration = TextDecoration.Underline, modifier = Modifier.padding(2.dp))
 }
 
 @Composable
@@ -905,6 +1108,19 @@ private fun RenderList(k: ListNode, ctx: BindingContext) {
 
 @Composable
 private fun RenderToast(k: Toast, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    if (resolvedTheme != null) {
+        val resolved = resolveNodeStateStyle("Toast", style = style)
+        val shape = RoundedCornerShape((resolvedTheme.spatial?.cornerRadiusPx?.toFloat() ?: 6f).dp)
+        val bg = (resolved.fill as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: Color.Transparent
+        val borderCol = (resolved.border as? ResolvedPaint.Solid)?.color?.toComposeColor()
+        var mod = Modifier.background(bg, shape)
+        if (borderCol != null) mod = mod.border(1.dp, borderCol, shape)
+        CBox(mod.padding(4.dp)) {
+            Text(ctx.resolveText(k.message), color = resolved.ink.toComposeColor(), modifier = Modifier.padding(8.dp))
+        }
+        return
+    }
     val swatch = tone(style?.tone ?: ToneVariant.Default)
     CBox(Modifier.background(swatch.container, RoundedCornerShape(6.dp)).padding(4.dp)) {
         Text(ctx.resolveText(k.message), color = swatch.onContainer, modifier = Modifier.padding(8.dp))
@@ -913,8 +1129,13 @@ private fun RenderToast(k: Toast, style: SemanticStyle?, ctx: BindingContext) {
 
 @Composable
 private fun RenderCodeBlock(k: CodeBlock) {
-    CBox(Modifier.background(Color(0xFFF5F5F5), RoundedCornerShape(4.dp)).padding(8.dp)) {
-        Text(k.code, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+    val resolvedTheme = LocalFuaranResolvedTheme.current
+    val mode = LocalFuaranThemeMode.current
+    val syntax = resolvedTheme?.codeSyntax(mode)
+    val bg = syntax?.bg?.toComposeColor() ?: Color(0xFFF5F5F5)
+    val fg = syntax?.fg?.toComposeColor() ?: Color.Unspecified
+    CBox(Modifier.background(bg, RoundedCornerShape(4.dp)).padding(8.dp)) {
+        Text(k.code, color = fg, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
     }
 }
 
@@ -1271,14 +1492,71 @@ private fun RenderFileUpload(k: FileUpload, ctx: BindingContext) {
 
 @Composable
 private fun RenderButton(k: Button, style: SemanticStyle?, ctx: BindingContext) {
+    val resolvedTheme = LocalFuaranResolvedTheme.current
     val enabled = !ctx.resolveBool(k.disabled)
     val label = ctx.resolveText(k.label)
     val sink = LocalActionSink.current
     val onClick: () -> Unit = { sink?.dispatch(k.onClick) }
-    when (style?.appearance ?: Appearance.Outline) {
-        Appearance.Solid -> M3Button(onClick = onClick, enabled = enabled) { Text(label) }
-        Appearance.Plain -> TextButton(onClick = onClick, enabled = enabled) { Text(label) }
-        Appearance.Auto, Appearance.Subtle, Appearance.Outline -> OutlinedButton(onClick = onClick, enabled = enabled) { Text(label) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
+    if (resolvedTheme == null) {
+        when (style?.appearance ?: Appearance.Outline) {
+            Appearance.Solid -> M3Button(onClick = onClick, enabled = enabled, interactionSource = interactionSource) { Text(label) }
+            Appearance.Plain -> TextButton(onClick = onClick, enabled = enabled, interactionSource = interactionSource) { Text(label) }
+            Appearance.Auto, Appearance.Subtle, Appearance.Outline ->
+                OutlinedButton(onClick = onClick, enabled = enabled, interactionSource = interactionSource) { Text(label) }
+        }
+        return
+    }
+
+    val runtime =
+        RuntimeState(
+            selection = SelectionState.Unselected,
+            pointer =
+                when {
+                    isPressed -> PointerState.Pressed
+                    isHovered -> PointerState.Hover
+                    else -> PointerState.Rest
+                },
+            focus = if (isFocused) FocusState.FocusVisible else FocusState.Unfocused,
+            availability = if (enabled) AvailabilityState.Enabled else AvailabilityState.Disabled,
+        )
+    val resolved = resolveNodeStateStyle("Button", style = style, runtime = runtime)
+    val shape = RoundedCornerShape((resolvedTheme.spatial?.cornerRadiusPx?.toFloat() ?: 6f).dp)
+    val borderWidth = (resolvedTheme.spatial?.borderWeightPx?.toFloat() ?: 1f).dp
+    val fillColor = (resolved.fill as? ResolvedPaint.Solid)?.color?.toComposeColor() ?: Color.Transparent
+    val inkColor = resolved.ink.toComposeColor()
+    val borderStroke = (resolved.border as? ResolvedPaint.Solid)?.color?.toComposeColor()?.let { BorderStroke(borderWidth, it) }
+    val focusModifier =
+        resolved.focusRing?.let { ring ->
+            Modifier.border(2.dp, ring.toComposeColor(), shape)
+        } ?: Modifier
+
+    M3Button(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = shape,
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = fillColor,
+                contentColor = inkColor,
+                disabledContainerColor = fillColor,
+                disabledContentColor = inkColor,
+            ),
+        border = borderStroke,
+        contentPadding =
+            if (resolved.concreteAppearance == ConcreteAppearance.Plain) {
+                PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            } else {
+                PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            },
+        modifier = focusModifier,
+    ) {
+        Text(label, color = inkColor)
     }
 }
 

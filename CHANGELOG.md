@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (Phase 3163)
+
+- Added §21.1 `ResolvedTheme` decoder and zero-math O(1) lookup table (`fuaran.ui.ResolvedTheme.kt`) with bounded §21.1 limits, 1-byte `ConcreteSurface` top-down propagation, `BoxSurfaceRules` / `AppearanceRules` `Auto` lowering, `ComponentStyleOverride`, and 5-layer runtime state cascade (`Selection < Validation < Pointer < Focus < Availability`).
+- Added native `FuaranThemeSession` over the Rust C-ABI (`fuaran_theme_new`, `fuaran_theme_free`, `fuaran_theme_resolve_style` in `fuaran.h`, `fuaran_jni.c`, `FuaranNative.java`, `NativeBridge.kt`, and `Session.kt`).
+- Wired `LocalFuaranResolvedTheme`, `LocalFuaranThemeMode`, and top-down `LocalFuaranSurface` through Compose `FuaranTheme`, `FuaranStyleResolver`, and `FuaranRenderer.kt` across `Box` landmarks, `Modal`, `Divider`, `Tabs`, `Button`, `Badge`, `Callout`, `Toast`, `Heading`, `Text`, `Link`, and `CodeBlock`.
+
 ### Changed (Phase 2574)
 
 - Moved `corpus-pin.json` to `464683ca5bb6eb080152f365692921ee9cd8dec3` and regenerated all IDL-derived Kotlin types (`Model.generated.kt`, `Enums.generated.kt`, `NodeCategory.generated.kt`, `UnionTags.generated.kt`).

@@ -63,4 +63,11 @@ object NativeBridge : FuaranNativeBridge {
 
     override fun sessionSetQuery(handle: Long, key: ByteArray, value: ByteArray): ByteArray =
         FuaranNative.sessionSetQuery(handle, key, value)
+
+    override fun themeNew(resolvedThemeJson: ByteArray): Long = FuaranNative.themeNew(resolvedThemeJson)
+
+    override fun themeFree(handle: Long) = FuaranNative.themeFree(handle)
+
+    override fun themeResolveStyle(handle: Long, requestJson: ByteArray): ByteArray =
+        FuaranNative.themeResolveStyle(handle, requestJson)
 }

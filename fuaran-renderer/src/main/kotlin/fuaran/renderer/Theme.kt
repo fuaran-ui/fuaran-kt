@@ -14,10 +14,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fuaran.ui.Appearance
+import fuaran.ui.AvailabilityState
+import fuaran.ui.BoxRole
+import fuaran.ui.BoxSurfaceRule
+import fuaran.ui.ConcreteAppearance
+import fuaran.ui.ConcreteSurface
 import fuaran.ui.Emphasis
+import fuaran.ui.FocusState
+import fuaran.ui.ResolvedPaint
+import fuaran.ui.ResolvedStateStyle
+import fuaran.ui.ResolvedTheme
+import fuaran.ui.Rgba8
+import fuaran.ui.RuntimeState
+import fuaran.ui.SelectionState
 import fuaran.ui.SemanticStyle
 import fuaran.ui.StyleWeight
+import fuaran.ui.SurfacePolarity
+import fuaran.ui.SurfaceRole
+import fuaran.ui.ThemeMode
 import fuaran.ui.ToneVariant
+import fuaran.ui.ValidationState
+import java.util.Locale
 
 /**
  * The Material tone bridge (Phase 545) — the Kotlin twin of the Swift tone bridge.
@@ -168,21 +186,262 @@ fun headingSizeSp(styleRole: String?, level: Int): Float {
 // The theme wrapper
 // --------------------------------------------------------------------------- //
 
+/** Convert a decoded 8-bit sRGBA token directly into a Compose [Color] (zero OKLCH math). */
+fun Rgba8.toComposeColor(): Color = Color(red = r, green = g, blue = b, alpha = a)
+
+/** Optional compiled §21.1 [ResolvedTheme] driving O(1) surface/state lookups. */
+val LocalFuaranResolvedTheme = staticCompositionLocalOf<ResolvedTheme?> { null }
+
+/** Active [ThemeMode] installed by [FuaranTheme]. */
+val LocalFuaranThemeMode = staticCompositionLocalOf { ThemeMode.Light }
+
+/** Top-down concrete structural surface inherited from enclosing containers (1-byte enum). */
+val LocalFuaranSurface = staticCompositionLocalOf { ConcreteSurface.Canvas }
+
 /**
- * Install the Fuaran Material theme: a Material 3 [androidx.compose.material3.ColorScheme] plus the
- * scheme-matched [FuaranTonePalette]. Follows the platform light/dark preference by default; pass
- * [darkTheme] to force a scheme (the render tests drive both explicitly).
+ * Pure cross-surface style resolver bridging §21.1 [ResolvedTheme] and legacy fallback tones.
+ */
+object FuaranStyleResolver {
+    private val defaultFallbackBoxRules = listOf(
+        BoxSurfaceRule(BoxRole.Main, ConcreteSurface.Canvas),
+        BoxSurfaceRule(BoxRole.Section, ConcreteSurface.Region),
+        BoxSurfaceRule(BoxRole.Navigation, ConcreteSurface.Region),
+        BoxSurfaceRule(BoxRole.Header, ConcreteSurface.Region),
+    )
+
+    fun resolve(
+        theme: ResolvedTheme?,
+        mode: ThemeMode,
+        parentSurface: ConcreteSurface,
+        nodeKind: String,
+        boxRole: BoxRole? = null,
+        tone: ToneVariant = ToneVariant.Default,
+        appearance: Appearance = Appearance.Auto,
+        surface: SurfaceRole = SurfaceRole.Auto,
+        runtime: RuntimeState = RuntimeState.IDLE,
+    ): ResolvedStateStyle {
+        if (theme != null) {
+            return theme.resolveStateStyle(
+                mode = mode,
+                parentSurface = parentSurface,
+                nodeKind = nodeKind,
+                boxRole = boxRole,
+                tone = tone,
+                requestedAppearance = appearance,
+                requestedSurface = surface,
+                runtime = runtime,
+            )
+        }
+        return resolveFallback(
+            mode = mode,
+            parentSurface = parentSurface,
+            nodeKind = nodeKind,
+            boxRole = boxRole,
+            tone = tone,
+            appearance = appearance,
+            surface = surface,
+            runtime = runtime,
+        )
+    }
+
+    private fun resolveFallback(
+        mode: ThemeMode,
+        parentSurface: ConcreteSurface,
+        nodeKind: String,
+        boxRole: BoxRole?,
+        tone: ToneVariant,
+        appearance: Appearance,
+        surface: SurfaceRole,
+        runtime: RuntimeState,
+    ): ResolvedStateStyle {
+        val kindNorm = nodeKind.trim().lowercase(Locale.ROOT)
+        val concreteSurface =
+            ConcreteSurface.fromWire(surface)
+                ?: when {
+                    kindNorm == "modal" -> ConcreteSurface.Overlay
+                    kindNorm == "box" && boxRole != null ->
+                        defaultFallbackBoxRules.firstOrNull { it.boxRole == boxRole }?.surface
+                            ?: parentSurface
+                    else -> parentSurface
+                }
+        val concreteAppearance =
+            ConcreteAppearance.fromWire(appearance)
+                ?: when {
+                    kindNorm == "button" ->
+                        if (tone == ToneVariant.Brand || tone == ToneVariant.Critical) {
+                            ConcreteAppearance.Solid
+                        } else {
+                            ConcreteAppearance.Outline
+                        }
+                    kindNorm == "badge" || kindNorm == "callout" || kindNorm == "toast" ->
+                        ConcreteAppearance.Subtle
+                    kindNorm == "box" && boxRole == BoxRole.Section -> ConcreteAppearance.Outline
+                    else -> ConcreteAppearance.Plain
+                }
+
+        val isDark = mode == ThemeMode.Dark
+        val polarity = if (isDark) SurfacePolarity.DarkSurface else SurfacePolarity.LightSurface
+        val surfaceBg = if (isDark) Rgba8(17, 24, 39) else Rgba8(255, 255, 255)
+        val primaryInk = if (isDark) Rgba8(243, 244, 246) else Rgba8(19, 22, 28)
+        val rule = if (isDark) Rgba8(55, 65, 81) else Rgba8(221, 224, 227)
+        val focus = Rgba8(59, 107, 223)
+        val selectionBg = if (isDark) Rgba8(30, 58, 138) else Rgba8(233, 240, 255)
+        val selectionInk = if (isDark) Rgba8(191, 219, 254) else Rgba8(29, 78, 216)
+
+        val (subBg, baseInk) =
+            when (tone) {
+                ToneVariant.Default -> surfaceBg to primaryInk
+                ToneVariant.Subdued ->
+                    rule to (if (isDark) Rgba8(156, 163, 175) else Rgba8(75, 85, 99))
+                ToneVariant.Brand -> selectionBg to selectionInk
+                ToneVariant.Success ->
+                    (if (isDark) Rgba8(6, 78, 59) else Rgba8(209, 250, 229)) to
+                        (if (isDark) Rgba8(110, 231, 183) else Rgba8(4, 120, 87))
+                ToneVariant.Warning ->
+                    (if (isDark) Rgba8(120, 53, 15) else Rgba8(254, 243, 199)) to
+                        (if (isDark) Rgba8(252, 211, 77) else Rgba8(180, 83, 9))
+                ToneVariant.Critical ->
+                    (if (isDark) Rgba8(127, 29, 29) else Rgba8(254, 226, 226)) to
+                        (if (isDark) Rgba8(252, 165, 165) else Rgba8(185, 28, 28))
+                ToneVariant.Info ->
+                    selectionBg to (if (isDark) Rgba8(147, 197, 253) else Rgba8(30, 64, 175))
+            }
+
+        var fill: ResolvedPaint = ResolvedPaint.Transparent
+        var border: ResolvedPaint = ResolvedPaint.Transparent
+        var ink = baseInk
+        when (concreteAppearance) {
+            ConcreteAppearance.Plain -> Unit
+            ConcreteAppearance.Subtle -> {
+                fill = ResolvedPaint.Solid(subBg)
+                border = ResolvedPaint.Solid(rule)
+            }
+            ConcreteAppearance.Outline -> border = ResolvedPaint.Solid(baseInk)
+            ConcreteAppearance.Solid -> {
+                val solidBg =
+                    if (tone == ToneVariant.Default || tone == ToneVariant.Subdued) {
+                        primaryInk
+                    } else {
+                        baseInk
+                    }
+                fill = ResolvedPaint.Solid(solidBg)
+                border = ResolvedPaint.Solid(solidBg)
+                ink =
+                    if (isDark && (tone == ToneVariant.Default || tone == ToneVariant.Subdued)) {
+                        Rgba8(17, 24, 39)
+                    } else {
+                        Rgba8(255, 255, 255)
+                    }
+            }
+        }
+
+        var focusRing: Rgba8? = null
+        var selectionIndicator: Rgba8? = null
+        if (runtime.selection != SelectionState.Unselected) {
+            fill = ResolvedPaint.Solid(selectionBg)
+            ink = selectionInk
+            selectionIndicator = selectionInk
+            if (concreteAppearance != ConcreteAppearance.Plain) {
+                border = ResolvedPaint.Solid(selectionInk)
+            }
+        }
+        if (runtime.validation == ValidationState.Invalid) {
+            val crit = if (isDark) Rgba8(252, 165, 165) else Rgba8(185, 28, 28)
+            border = ResolvedPaint.Solid(crit)
+            if (runtime.selection == SelectionState.Unselected) {
+                ink = crit
+                if (concreteAppearance != ConcreteAppearance.Plain) {
+                    fill = ResolvedPaint.Solid(if (isDark) Rgba8(127, 29, 29) else Rgba8(254, 226, 226))
+                }
+            }
+        }
+        if (runtime.availability == AvailabilityState.Enabled && runtime.focus == FocusState.FocusVisible) {
+            focusRing = focus
+        }
+        if (runtime.availability == AvailabilityState.Disabled) {
+            focusRing = null
+            if (runtime.selection == SelectionState.Unselected) {
+                ink = Rgba8(107, 114, 128)
+                if (concreteAppearance != ConcreteAppearance.Plain) {
+                    fill = ResolvedPaint.Solid(if (isDark) Rgba8(31, 41, 55) else Rgba8(243, 244, 246))
+                    border = ResolvedPaint.Solid(rule)
+                }
+            }
+        }
+
+        return ResolvedStateStyle(
+            concreteSurface = concreteSurface,
+            concreteAppearance = concreteAppearance,
+            polarity = polarity,
+            surfaceBg = surfaceBg,
+            decorativeRule = rule,
+            fill = fill,
+            ink = ink,
+            border = border,
+            iconInk = ink,
+            focusRing = focusRing,
+            selectionIndicator = selectionIndicator,
+        )
+    }
+}
+
+/**
+ * Install the Fuaran Material theme, scheme-matched [FuaranTonePalette], optional compiled §21.1
+ * [ResolvedTheme], and initial root [ConcreteSurface.Canvas].
  */
 @Composable
 fun FuaranTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    resolvedTheme: ResolvedTheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+    val mode = if (darkTheme) ThemeMode.Dark else ThemeMode.Light
+    val baseScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+    val colorScheme =
+        if (resolvedTheme == null) {
+            baseScheme
+        } else {
+            val canvas = resolvedTheme.surfacePalette(mode, ConcreteSurface.Canvas)
+            baseScheme.copy(
+                background = canvas.baselines.surfaceBg.toComposeColor(),
+                onBackground = canvas.baselines.primaryInk.toComposeColor(),
+                surface = canvas.baselines.surfaceBg.toComposeColor(),
+                onSurface = canvas.baselines.primaryInk.toComposeColor(),
+                primary = canvas.tones.brand.solidBg.toComposeColor(),
+                onPrimary = canvas.tones.brand.onSolid.toComposeColor(),
+                outline = canvas.baselines.controlBorder.toComposeColor(),
+            )
+        }
     val tones = if (darkTheme) DarkTones else LightTones
-    CompositionLocalProvider(LocalFuaranTones provides tones) {
+    CompositionLocalProvider(
+        LocalFuaranTones provides tones,
+        LocalFuaranThemeMode provides mode,
+        LocalFuaranResolvedTheme provides resolvedTheme,
+        LocalFuaranSurface provides ConcreteSurface.Canvas,
+    ) {
         MaterialTheme(colorScheme = colorScheme, content = content)
     }
+}
+
+/** Resolve the ambient [ResolvedStateStyle] for one UI node against [LocalFuaranSurface]. */
+@Composable
+fun resolveNodeStateStyle(
+    nodeKind: String,
+    boxRole: BoxRole? = null,
+    style: SemanticStyle? = null,
+    runtime: RuntimeState = RuntimeState.IDLE,
+): ResolvedStateStyle {
+    return FuaranStyleResolver.resolve(
+        theme = LocalFuaranResolvedTheme.current,
+        mode = LocalFuaranThemeMode.current,
+        parentSurface = LocalFuaranSurface.current,
+        nodeKind = nodeKind,
+        boxRole = boxRole,
+        tone = style?.tone ?: ToneVariant.Default,
+        appearance = style?.appearance ?: Appearance.Auto,
+        surface = style?.surface ?: SurfaceRole.Auto,
+        runtime = runtime,
+    )
 }
 
 /**

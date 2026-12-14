@@ -106,6 +106,10 @@ static FuaranSession *as_session(jlong handle) {
     return (FuaranSession *)(intptr_t)handle;
 }
 
+static FuaranTheme *as_theme(jlong handle) {
+    return (FuaranTheme *)(intptr_t)handle;
+}
+
 /* --- native methods ---------------------------------------------------------------- */
 
 JNIEXPORT jlong JNICALL Java_fuaran_core_FuaranNative_sessionNew(JNIEnv *env, jclass cls, jbyteArray nodeJson) {
@@ -266,4 +270,40 @@ JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionSetQuery(JNIEn
                                                                            jbyteArray key, jbyteArray value) {
     (void)cls;
     return write_slot(env, handle, key, value, fuaran_session_set_query);
+}
+
+JNIEXPORT jlong JNICALL Java_fuaran_core_FuaranNative_themeNew(JNIEnv *env, jclass cls,
+                                                               jbyteArray resolvedThemeJson) {
+    (void)cls;
+    uint8_t *in;
+    size_t len;
+    if (!jarray_to_input(env, resolvedThemeJson, &in, &len)) {
+        return 0L;
+    }
+    FuaranTheme *t = fuaran_theme_new(in, len);
+    if (in != NULL) {
+        fuaran_dealloc(in, len);
+    }
+    return (jlong)(intptr_t)t;
+}
+
+JNIEXPORT void JNICALL Java_fuaran_core_FuaranNative_themeFree(JNIEnv *env, jclass cls, jlong handle) {
+    (void)env;
+    (void)cls;
+    fuaran_theme_free(as_theme(handle));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_themeResolveStyle(JNIEnv *env, jclass cls, jlong handle,
+                                                                             jbyteArray requestJson) {
+    (void)cls;
+    uint8_t *in;
+    size_t len;
+    if (!jarray_to_input(env, requestJson, &in, &len)) {
+        return buf_to_jarray(env, (FuaranBuf){NULL, 0});
+    }
+    FuaranBuf out = fuaran_theme_resolve_style(as_theme(handle), in, len);
+    if (in != NULL) {
+        fuaran_dealloc(in, len);
+    }
+    return buf_to_jarray(env, out);
 }
