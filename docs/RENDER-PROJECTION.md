@@ -338,11 +338,13 @@ Prefer `use { }`. The `Cleaner` is a backstop, not a plan.
 
 ### The JNI seam
 
-`fuaran-ui` declares `FuaranNativeBridge`, an eleven-method interface where all
+`fuaran-ui` declares `FuaranNativeBridge`, an interface where all
 text crosses as UTF-8 `ByteArray` and the session handle is an opaque `Long`:
 `sessionNew`, `lastError`, `sessionFree`, `sessionRender`, `sessionTreeJson`,
 `sessionProjectResolved`, `sessionResolvedRows`, `sessionApplyOp`,
-`sessionSetState`, `sessionSetFilter`, `sessionSetQuery`.
+`sessionSetState`, `sessionSetFilter`, `sessionSetQuery`, the five placement
+verbs, the three local-dispatch calls (`sessionSetDispatchPolicy`,
+`sessionDispatch`, `sessionResolvedTreeJson`), and the three theme calls.
 
 `fuaran-core` implements it. The `native` declarations are in a standalone
 **Java** class rather than Kotlin `external` functions, for a practical reason:

@@ -115,6 +115,38 @@ present, while `fuaran-core` holds only what genuinely needs the `.so`.
 | `fuaran-driver` | The server-driven (SDUI) driver: fetch a tree, apply streamed ops against a session, post interaction events back. Pure JVM. |
 | `samples` | An Android sample app wiring a live session through the interactive renderer. |
 
+## Running a control's action locally
+
+```kotlin
+FuaranSession.create(NativeBridge, json).use { session ->
+    session.setDispatchPolicy(
+        DispatchPolicy(
+            actions = Admitted.Only(listOf("SetState", "Focus")),
+            effects = Admitted.Only(listOf("Focus")),
+        ),
+    )
+    val step = session.dispatch("toggle", "click")
+    step.toPerform.forEach(::perform)          // by effect.kind; effect.members
+    render(decodeNode(session.resolvedTreeJson()))
+}
+```
+
+The Rust core interprets the action; this surface names the node and the event and performs the
+effects it is handed. A session that has declared no policy refuses every event. An effect the
+policy declines is still reported, in `step.effects`, with its denial.
+
+> **`FuaranSession` implements the client placement of the bounded path, through the Rust reference
+> core, and reproduces the driver-semantics family of the program wire specification's conformance
+> corpus.** Every scenario the corpus enumerates is driven through `dispatch` and compared step by
+> step: the resolved tree, the client effects byte for byte, the refusal, and, where a scenario
+> names a host policy, the denials.
+
+The claim is `FuaranSession`'s. It does not cover running host-registered handlers, and it says
+nothing about how a host performs an effect. It does not cover `FuaranHost`: a control tapped in the
+Compose renderer still goes through `ActionDispatch`'s own handling of `SetState` and `Chain`, not
+through `dispatch`. `DriverSemanticsTest` is the check. It needs the native shim and a checkout of
+the specification, beside this repository as `fuaran-program-spec` or named by `FUARAN_PROGRAM_SPEC`.
+
 ## Build + test
 
 ```powershell

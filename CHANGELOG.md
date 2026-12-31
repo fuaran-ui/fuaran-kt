@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added (Phase 2131)
+
+- `FuaranSession.dispatch`, `setDispatchPolicy` and `resolvedTreeJson`, with `DispatchPolicy` and
+  `DispatchStep`: a control's action runs locally, in the Rust core. Default-deny: a session refuses
+  every event until it declares a policy.
+- `FuaranNativeBridge` gains `sessionDispatch`, `sessionSetDispatchPolicy` and
+  `sessionResolvedTreeJson`, and `fuaran.h` the three entry points behind them. An implementation of
+  that interface other than `NativeBridge` must add the three.
+
 ### Added (Phase 3163)
 
 - Added §21.1 `ResolvedTheme` decoder and zero-math O(1) lookup table (`fuaran.ui.ResolvedTheme.kt`) with bounded §21.1 limits, 1-byte `ConcreteSurface` top-down propagation, `BoxSurfaceRules` / `AppearanceRules` `Auto` lowering, `ComponentStyleOverride`, and 5-layer runtime state cascade (`Selection < Validation < Pointer < Focus < Availability`).

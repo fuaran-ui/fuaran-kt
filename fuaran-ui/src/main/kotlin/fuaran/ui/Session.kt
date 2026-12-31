@@ -90,6 +90,57 @@ class FuaranSession private constructor(
     }
 
     /**
+     * Declare what a dispatched event may do (Phase 2131), replacing any earlier declaration. The
+     * core refuses every action until a session has declared one, and refuses a name it does not know.
+     */
+    fun setDispatchPolicy(policy: DispatchPolicy) {
+        requestVerb(
+            bridge::sessionSetDispatchPolicy,
+            jsonObjectOf(
+                listOf(
+                    "actions" to policy.actions.encoded(),
+                    "effects" to policy.effects.encoded(),
+                    "egress" to JsonString(policy.egress.wireName).encode(),
+                ),
+            ),
+        )
+    }
+
+    /**
+     * Run one event through the core's bounded program loop (Phase 2131): no server, and no
+     * interpreter on this side.
+     *
+     * Perform [DispatchStep.toPerform] and nothing else, then render [resolvedTreeJson]. A `Confirm`
+     * effect is a question: ask it, then dispatch the SAME event with `confirmToken` (the effect's
+     * `token`) and `confirmAccepted` added to its payload. A [payload] value is a string, a number or
+     * a boolean; the core reads anything else as absent.
+     *
+     * An event the core refuses raises a [FuaranException] whose class is `"dispatch"`
+     * (`UnknownNode`, `IllegitimateEvent`, `PayloadOutOfBounds`, `DispatchDenied`, `BudgetExceeded`)
+     * and leaves the session as it was.
+     */
+    fun dispatch(nodeId: String, event: String, payload: Map<String, JsonValue> = emptyMap()): DispatchStep =
+        DispatchStep.read(
+            requestVerb(
+                bridge::sessionDispatch,
+                jsonObjectOf(
+                    listOf(
+                        "nodeId" to JsonString(nodeId).encode(),
+                        "event" to JsonString(event).encode(),
+                        "payload" to JsonObject(payload).encode(),
+                    ),
+                ),
+            ),
+        )
+
+    /**
+     * The current tree with every binding the bounded loop resolves folded in (Phase 2131): the tree
+     * to render after a [dispatch]. [projectResolved] folds only `Transform`s, so a `State` read there
+     * still shows its default.
+     */
+    fun resolvedTreeJson(): String = onExecutor { bridge.sessionResolvedTreeJson(handle).toString(UTF_8) }
+
+    /**
      * RELOCATE a node already in the tree — the drag-move (Phase 1673). Returns the core's success
      * envelope, `{"ok":true,"op":{..}}`, carrying the op the verb EMITTED.
      *
@@ -122,7 +173,7 @@ class FuaranSession private constructor(
      * @param placement where among the destination's children it lands.
      */
     fun move(source: String, parentId: String, placement: Placement): String =
-        placementVerb(
+        requestVerb(
             bridge::sessionMove,
             placementRequest(parentId, placement, listOf("source" to JsonString(source).encode())),
         )
@@ -143,7 +194,7 @@ class FuaranSession private constructor(
      * what separates it from [paste].
      */
     fun place(childJson: String, parentId: String, placement: Placement): String =
-        placementVerb(
+        requestVerb(
             bridge::sessionPlace,
             placementRequest(parentId, placement, listOf("child" to childJson)),
         )
@@ -158,7 +209,7 @@ class FuaranSession private constructor(
      * at the end rather than clamping silently.
      */
     fun nudge(target: String, delta: Int): String =
-        placementVerb(
+        requestVerb(
             bridge::sessionNudge,
             jsonObjectOf(listOf("target" to JsonString(target).encode(), "delta" to delta.toString())),
         )
@@ -173,7 +224,7 @@ class FuaranSession private constructor(
      * caller must PREDICT the minted ids; omit it when the copy should read as a copy of something.
      */
     fun duplicate(source: String, parentId: String, placement: Placement, idPrefix: String? = null): String =
-        placementVerb(
+        requestVerb(
             bridge::sessionDuplicate,
             placementRequest(parentId, placement, cloneMembers("source" to JsonString(source).encode(), idPrefix)),
         )
@@ -191,18 +242,18 @@ class FuaranSession private constructor(
         placement: Placement,
         idPrefix: String? = null,
     ): String =
-        placementVerb(
+        requestVerb(
             bridge::sessionPaste,
             placementRequest(parentId, placement, cloneMembers("subtree" to subtreeJson, idPrefix)),
         )
 
-    // --- Placement boundary helpers ------------------------------------------------------------
+    // --- Request-document helpers --------------------------------------------------------------
 
     /**
-     * One placement call: marshal the request, read the envelope, raise on a refusal, hand back the
-     * core's success envelope `{"ok":true,"op":{..}}`.
+     * One request-document call: marshal it, read the envelope, raise on a refusal, hand back the
+     * core's success envelope.
      */
-    private fun placementVerb(fn: (Long, ByteArray) -> ByteArray, request: String): String {
+    private fun requestVerb(fn: (Long, ByteArray) -> ByteArray, request: String): String {
         val result = onExecutor { fn(handle, request.toByteArray(UTF_8)).toString(UTF_8) }
         throwIfError(result)
         return result
@@ -477,6 +528,19 @@ interface FuaranNativeBridge {
     /** See [sessionPlace]. Places a subtree from another tree, remapping colliding ids. */
     fun sessionPaste(handle: Long, requestJson: ByteArray): ByteArray
 
+    /**
+     * Local dispatch (Phase 2131). [sessionSetDispatchPolicy] and [sessionDispatch] each take ONE JSON
+     * request document, as the placement verbs do; `fuaran.h` declares both documents and the
+     * response.
+     */
+    fun sessionSetDispatchPolicy(handle: Long, requestJson: ByteArray): ByteArray
+
+    /** See [sessionSetDispatchPolicy]. Runs one event through the core's bounded program loop. */
+    fun sessionDispatch(handle: Long, requestJson: ByteArray): ByteArray
+
+    /** The tree a dispatch's delta is measured against: every binding the loop resolves folded in. */
+    fun sessionResolvedTreeJson(handle: Long): ByteArray
+
     fun sessionApplyOp(handle: Long, opJson: ByteArray): ByteArray
 
     fun sessionSetState(handle: Long, key: ByteArray, value: ByteArray): ByteArray
@@ -540,6 +604,103 @@ internal fun Placement.anchorId(): String? =
         is Placement.Before -> anchor
         is Placement.After -> anchor
     }
+
+/** What an event passed to [FuaranSession.dispatch] may do. The default admits nothing. */
+data class DispatchPolicy(
+    /** The actions that may run, by wire name (`"SetState"`, `"Navigate"`, …). */
+    val actions: Admitted = Admitted.Only(emptyList()),
+    /** The effects THIS HOST PERFORMS, by wire name (`"Focus"`, `"Navigate"`, …). */
+    val effects: Admitted = Admitted.Only(emptyList()),
+    val egress: Egress = Egress.Local,
+) {
+    /**
+     * Which members of a closed vocabulary are admitted. The core refuses a name it does not know, so
+     * a misspelling is an error rather than an action that never runs.
+     */
+    sealed interface Admitted {
+        data object All : Admitted
+
+        data class Only(val names: List<String>) : Admitted
+    }
+
+    /** Where an effect that names a destination may send it. */
+    enum class Egress(internal val wireName: String) {
+        /** Decline a destination that leaves this origin. */
+        Local("local"),
+        AnyOrigin("any"),
+    }
+
+    companion object {
+        /** The named opt-in to a session that runs and performs everything. */
+        val Permissive = DispatchPolicy(Admitted.All, Admitted.All, Egress.AnyOrigin)
+    }
+}
+
+internal fun DispatchPolicy.Admitted.encoded(): String =
+    when (this) {
+        DispatchPolicy.Admitted.All -> JsonString("all").encode()
+        is DispatchPolicy.Admitted.Only -> JsonArray(names.map(::JsonString)).encode()
+    }
+
+/** What one admitted event did, as the core reports it. */
+data class DispatchStep(
+    /** Every effect reached, declined ones included, in order. */
+    val effects: List<Effect>,
+    /**
+     * The `TreeOp`s taking [FuaranSession.resolvedTreeJson] as it stood before the event to what it
+     * returns after. They describe the RESOLVED tree: never apply them to the session that reported
+     * them, whose own tree holds bindings.
+     */
+    val delta: List<JsonValue>,
+    /** Actions that did nothing, and why. */
+    val diagnostics: List<JsonValue>,
+) {
+    /** One effect the step reached. */
+    data class Effect(
+        /** The effect's own document, byte for byte as the core emitted it. */
+        val document: String,
+        /** The same document read: `kind`, and the members that kind carries. */
+        val members: JsonObject,
+        /** The session's own policy declining the effect, when it did. */
+        val denial: JsonValue?,
+    ) {
+        /** Which effect this is (`"Navigate"`, `"Focus"`, `"Confirm"`, …). */
+        val kind: String
+            get() = (members["kind"] as? JsonString)?.value.orEmpty()
+    }
+
+    /** What this host is to do: the effects its policy did not decline. */
+    val toPerform: List<Effect>
+        get() = effects.filter { it.denial == null }
+
+    internal companion object {
+        fun read(response: String): DispatchStep {
+            val root = Json.parse(response) as? JsonObject ?: unreadable()
+            return DispatchStep(
+                effects = root.array("effects").map(::effect),
+                delta = root.array("delta"),
+                diagnostics = root.array("diagnostics"),
+            )
+        }
+
+        private fun effect(entry: JsonValue): Effect {
+            val reached = entry as? JsonObject ?: unreadable()
+            val document = (reached["effect"] as? JsonString)?.value ?: unreadable()
+            return Effect(document, Json.parse(document) as? JsonObject ?: unreadable(), reached["denial"])
+        }
+
+        private fun JsonObject.array(key: String): List<JsonValue> =
+            (this[key] as? JsonArray)?.items ?: unreadable()
+
+        private fun unreadable(): Nothing =
+            throw FuaranException(
+                "INVALID_RESPONSE",
+                null,
+                null,
+                "the dispatch response is not one this surface reads",
+            )
+    }
+}
 
 /**
  * A call was made on a [FuaranSession] whose handle has been (or is about to be) freed.

@@ -153,28 +153,7 @@ JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionProjectResolve
     return buf_to_jarray(env, fuaran_session_project_resolved(as_session(handle)));
 }
 
-JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionResolvedRows(JNIEnv *env, jclass cls,
-                                                                               jlong handle, jbyteArray nodeId) {
-    (void)cls;
-    uint8_t *in;
-    size_t len;
-    if (!jarray_to_input(env, nodeId, &in, &len)) {
-        return buf_to_jarray(env, (FuaranBuf){NULL, 0});
-    }
-    FuaranBuf out = fuaran_session_resolved_rows(as_session(handle), in, len);
-    if (in != NULL) {
-        fuaran_dealloc(in, len);
-    }
-    return buf_to_jarray(env, out);
-}
-
-/*
- * The placement verbs (Phase 1673's `move`; the other four Phase 1703). One request
- * document in, one result envelope out — the same marshalling shape as
- * sessionApplyOp above, factored when there was one caller precisely so that the
- * other four would be a line each rather than four more copies of this body. They
- * are, below.
- */
+/* One UTF-8 argument in, one result document out. Every call of that shape is one line below. */
 static jbyteArray one_document(JNIEnv *env, jlong handle, jbyteArray document,
                                FuaranBuf (*fn)(FuaranSession *, const uint8_t *, size_t)) {
     uint8_t *in;
@@ -187,6 +166,31 @@ static jbyteArray one_document(JNIEnv *env, jlong handle, jbyteArray document,
         fuaran_dealloc(in, len);
     }
     return buf_to_jarray(env, out);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionResolvedRows(JNIEnv *env, jclass cls,
+                                                                               jlong handle, jbyteArray nodeId) {
+    (void)cls;
+    return one_document(env, handle, nodeId, fuaran_session_resolved_rows);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionSetDispatchPolicy(JNIEnv *env, jclass cls,
+                                                                                    jlong handle,
+                                                                                    jbyteArray requestJson) {
+    (void)cls;
+    return one_document(env, handle, requestJson, fuaran_session_set_dispatch_policy);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionDispatch(JNIEnv *env, jclass cls, jlong handle,
+                                                                           jbyteArray requestJson) {
+    (void)cls;
+    return one_document(env, handle, requestJson, fuaran_session_dispatch);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionResolvedTreeJson(JNIEnv *env, jclass cls,
+                                                                                   jlong handle) {
+    (void)cls;
+    return buf_to_jarray(env, fuaran_session_resolved_tree_json(as_session(handle)));
 }
 
 JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionMove(JNIEnv *env, jclass cls, jlong handle,
@@ -222,16 +226,7 @@ JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionPaste(JNIEnv *
 JNIEXPORT jbyteArray JNICALL Java_fuaran_core_FuaranNative_sessionApplyOp(JNIEnv *env, jclass cls, jlong handle,
                                                                           jbyteArray opJson) {
     (void)cls;
-    uint8_t *in;
-    size_t len;
-    if (!jarray_to_input(env, opJson, &in, &len)) {
-        return buf_to_jarray(env, (FuaranBuf){NULL, 0});
-    }
-    FuaranBuf out = fuaran_session_apply_op(as_session(handle), in, len);
-    if (in != NULL) {
-        fuaran_dealloc(in, len);
-    }
-    return buf_to_jarray(env, out);
+    return one_document(env, handle, opJson, fuaran_session_apply_op);
 }
 
 /* Shared body for the three set_* slot writers. */

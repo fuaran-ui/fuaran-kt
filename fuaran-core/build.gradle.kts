@@ -63,6 +63,8 @@ tasks.test {
     // The corpus, forwarded explicitly for the reason `fuaran.requireNative` is above.
     System.getenv("FUARAN_WIRE_FIXTURES")?.let { environment("FUARAN_WIRE_FIXTURES", it) }
     System.getProperty("fuaran.corpus")?.let { systemProperty("fuaran.corpus", it) }
+    // The driver-semantics scenarios (Phase 2131), likewise.
+    System.getenv("FUARAN_PROGRAM_SPEC")?.let { environment("FUARAN_PROGRAM_SPEC", it) }
     testLogging {
         showStandardStreams = true
         events("passed", "skipped", "failed")
