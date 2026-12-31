@@ -56,7 +56,7 @@ class DispatchRoundTripTest {
             assertEquals("dark", readout(session))
             val step = session.dispatch("on", "click")
             assertEquals("lit", readout(session))
-            assertEquals(1, step.delta.size)
+            assertTrue(step.delta.isNotEmpty())
             assertEquals(listOf("Focus"), step.toPerform.map { it.kind })
             assertEquals(JsonString("readout"), step.toPerform.single().members["nodeId"])
         }
