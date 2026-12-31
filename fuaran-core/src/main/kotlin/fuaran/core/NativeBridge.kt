@@ -53,6 +53,14 @@ object NativeBridge : FuaranNativeBridge {
     override fun sessionPaste(handle: Long, requestJson: ByteArray): ByteArray =
         FuaranNative.sessionPaste(handle, requestJson)
 
+    override fun sessionSetDispatchPolicy(handle: Long, requestJson: ByteArray): ByteArray =
+        FuaranNative.sessionSetDispatchPolicy(handle, requestJson)
+
+    override fun sessionDispatch(handle: Long, requestJson: ByteArray): ByteArray =
+        FuaranNative.sessionDispatch(handle, requestJson)
+
+    override fun sessionResolvedTreeJson(handle: Long): ByteArray = FuaranNative.sessionResolvedTreeJson(handle)
+
     override fun sessionApplyOp(handle: Long, opJson: ByteArray): ByteArray = FuaranNative.sessionApplyOp(handle, opJson)
 
     override fun sessionSetState(handle: Long, key: ByteArray, value: ByteArray): ByteArray =

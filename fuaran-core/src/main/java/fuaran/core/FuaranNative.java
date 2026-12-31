@@ -115,6 +115,23 @@ public final class FuaranNative {
      */
     public static native byte[] sessionPaste(long handle, byte[] requestJson);
 
+    /**
+     * Declare what a dispatched event may do (Phase 2131). A session that has declared nothing
+     * refuses every action. {@code fuaran.h} declares the document.
+     */
+    public static native byte[] sessionSetDispatchPolicy(long handle, byte[] requestJson);
+
+    /**
+     * Run one event, {@code {"nodeId":"...","event":"...","payload":{...}?}}, through the core's
+     * bounded program loop (Phase 2131). Returns the effects reached, each with this session's own
+     * denial where it has one, and the delta over {@link #sessionResolvedTreeJson}; or an error
+     * envelope whose class is {@code "dispatch"} or {@code "request"}.
+     */
+    public static native byte[] sessionDispatch(long handle, byte[] requestJson);
+
+    /** The current tree with every binding the bounded loop resolves folded in (Phase 2131). */
+    public static native byte[] sessionResolvedTreeJson(long handle);
+
     public static native byte[] sessionApplyOp(long handle, byte[] opJson);
 
     public static native byte[] sessionSetState(long handle, byte[] key, byte[] value);
